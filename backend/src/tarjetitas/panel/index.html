@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="shopify-api-key" content="__API_KEY__">
+<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
+<script src="https://cdn.shopify.com/shopifycloud/polaris-1.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js" defer></script>
+<title>Tarjetitas</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  label { display: block; font-size: 13px; color: #4a4a4a; margin-bottom: 4px; }
+  input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #c9cccf;
+    border-radius: 8px; font: inherit; background: #fff; }
+  textarea { min-height: 72px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #ebebeb; vertical-align: top; }
+  .acciones a, .acciones button { margin-right: 6px; }
+  .resumen { background: #f6f6f7; border-radius: 10px; padding: 12px; margin-top: 12px; }
+  .oculto { display: none; }
+  .fila { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+  #qr canvas { max-width: 220px; }
+  a.boton { display: inline-block; padding: 6px 10px; border-radius: 8px; background: #303030; color: #fff;
+    text-decoration: none; font-size: 13px; }
+  a.boton.wa { background: #1f8f4e; }
+</style>
+</head>
+<body>
+<s-page heading="Tarjetitas">
+  <s-banner id="aviso" tone="info" class="oculto"></s-banner>
+
+  <s-section heading="Nuevo lote de tarjetas">
+    <div class="grid">
+      <div><label for="modo">Modo</label>
+        <select id="modo"><option value="regalar">Regalar (la tienda paga el servicio)</option>
+          <option value="vender">Vender (una empresa paga las tarjetas)</option></select></div>
+      <div><label for="n">Número de tarjetas</label><input id="n" type="number" min="1" max="100" value="10"></div>
+      <div><label for="total">Monto total en pesos</label><input id="total" inputmode="decimal" value="500"></div>
+      <div><label for="reparto">Reparto</label>
+        <select id="reparto"><option value="iguales">A partes iguales</option><option value="manual">A mano</option></select></div>
+    </div>
+    <div id="caja-montos" class="oculto" style="margin-top:12px">
+      <label for="montos">Montos, separados por coma (deben sumar el total)</label>
+      <input id="montos" placeholder="100, 100, 50, 50, 50, 50, 50, 50">
+    </div>
+    <div style="margin-top:12px">
+      <label for="destinatarios">Destinatarios, uno por línea: nombre, WhatsApp, correo (opcional)</label>
+      <textarea id="destinatarios" placeholder="Ana López, 8112345678, ana@empresa.mx"></textarea>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <div><label for="comprador">Quién compra (opcional)</label><input id="comprador" placeholder="Empresa S.A."></div>
+      <div><label for="telefono">Celular para el cobro CoDi (vacío: QR)</label><input id="telefono" inputmode="numeric" maxlength="10"></div>
+    </div>
+    <div class="fila">
+      <s-button id="btn-previa">Ver reparto</s-button>
+      <s-button id="btn-cobrar" variant="primary" disabled>Cobrar con CoDi</s-button>
+    </div>
+    <div id="resumen" class="resumen oculto"></div>
+    <div id="cobro" class="resumen oculto"><div id="cobro-texto"></div><div id="qr"></div></div>
+  </s-section>
+
+  <s-section heading="Lotes">
+    <table><thead><tr><th>Lote</th><th>Modo</th><th>Tarjetas</th><th>Total</th><th>Estado</th><th></th></tr></thead>
+      <tbody id="lotes"><tr><td colspan="6">Cargando…</td></tr></tbody></table>
+  </s-section>
+
+  <s-section id="detalle" heading="Tarjetas del lote" class="oculto">
+    <div class="fila"><s-button id="btn-csv">Descargar CSV</s-button><s-button id="btn-reintentar" class="oculto">Reintentar las que fallaron</s-button></div>
+    <table><thead><tr><th>#</th><th>Monto</th><th>Para</th><th>Estado</th><th>Entrega</th></tr></thead>
+      <tbody id="tarjetas"></tbody></table>
+  </s-section>
+
+  <s-section heading="Marca de la tarjeta">
+    <div class="grid">
+      <div><label for="marca-nombre">Nombre que aparece</label><input id="marca-nombre"></div>
+      <div><label for="marca-logo">Liga https del logo</label><input id="marca-logo" placeholder="https://…/logo.png"></div>
+      <div><label for="marca-color">Color</label><input id="marca-color" type="color" value="#E4572E"></div>
+    </div>
+    <div class="fila"><s-button id="btn-marca">Guardar marca</s-button></div>
+  </s-section>
+
+  <s-section heading="Cuenta de pey de la tienda (solo para vender)">
+    <p id="pey-estado">Para vender tarjetas, el comprador paga a la cuenta de pey de tu tienda.</p>
+    <div class="grid">
+      <div><label for="pey-llave">Llave de API de pey</label><input id="pey-llave" type="password" autocomplete="off"></div>
+      <div><label for="pey-whsec">Secreto de webhook (whsec_…)</label><input id="pey-whsec" type="password" autocomplete="off"></div>
+      <div><label for="pey-cuenta">bankAccountId</label><input id="pey-cuenta" autocomplete="off"></div>
+    </div>
+    <div class="fila"><s-button id="btn-pey">Conectar pey</s-button></div>
+  </s-section>
+
+  <s-section heading="Servicio de Tarjetitas">
+    <p id="adeudo">Sin pagos pendientes.</p>
+    <div class="fila"><s-button id="btn-servicio" class="oculto">Pagar servicio con CoDi</s-button></div>
+  </s-section>
+</s-page>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const mxn = (c) => "$" + (c / 100).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const ESTADOS = { pendiente_pago: "Esperando pago", pagado: "Pagado", emitiendo: "Emitiendo",
+  emitido: "Emitido", fallo_parcial: "Faltan tarjetas", pendiente: "Pendiente", emitida: "Emitida", fallo: "Falló" };
+const TONOS = { emitido: "success", emitida: "success", fallo_parcial: "critical", fallo: "critical", pendiente_pago: "attention" };
+let estado = null, loteAbierto = null, sondeo = null;
+
+async function api(ruta, opciones = {}) {
+  const token = await shopify.idToken();
+  const r = await fetch(ruta, { ...opciones, headers: { "Content-Type": "application/json",
+    Authorization: "Bearer " + token, ...(opciones.headers || {}) } });
+  if (ruta.endsWith("/csv") && r.ok) return r.text();
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(datos.error || "Algo falló");
+  return datos;
+}
+function aviso(texto, tono = "info") {
+  const b = $("aviso"); b.textContent = texto; b.setAttribute("tone", tono); b.classList.toggle("oculto", !texto);
+}
+function txt(v) { const s = document.createElement("span"); s.textContent = v == null ? "" : String(v); return s.innerHTML; }
+function badge(e) { return `<s-badge tone="${TONOS[e] || "info"}">${txt(ESTADOS[e] || e)}</s-badge>`; }
+
+function datosLote() {
+  const destinatarios = $("destinatarios").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [nombre, whatsapp, correo] = l.split(",").map((x) => (x || "").trim());
+    return { nombre, whatsapp, correo };
+  });
+  return { modo: $("modo").value, n: parseInt($("n").value, 10), total: $("total").value.trim(),
+    reparto: $("reparto").value, montos: $("montos").value.split(",").map((x) => x.trim()).filter(Boolean),
+    destinatarios, comprador: $("comprador").value.trim(), telefono_pago: $("telefono").value.trim() };
+}
+
+async function vistaPrevia() {
+  try {
+    const r = await api("/api/vista-previa", { method: "POST", body: JSON.stringify(datosLote()) });
+    const reparto = r.reparto.map((g) => txt(g.texto)).join(" + ");
+    const cobro = r.modo === "regalar" ? "Se cobra el servicio" : "Se cobran las tarjetas (a la cuenta de la tienda); el servicio queda pendiente";
+    $("resumen").innerHTML = `<strong>Lote de ${r.n} · ${mxn(r.total_tarjetas)} → ${reparto}</strong><br>` +
+      `${txt(r.texto)}<br>${cobro}: <strong>${txt(r.cobro_texto)}</strong>${r.demo ? " (modo demo: 1 centavo)" : ""}`;
+    $("resumen").classList.remove("oculto"); $("btn-cobrar").removeAttribute("disabled"); aviso("");
+  } catch (e) { $("btn-cobrar").setAttribute("disabled", ""); aviso(e.message, "critical"); }
+}
+
+async function cobrar() {
+  $("btn-cobrar").setAttribute("disabled", "");
+  try {
+    const r = await api("/api/lotes", { method: "POST", body: JSON.stringify(datosLote()) });
+    $("cobro").classList.remove("oculto"); $("qr").innerHTML = "";
+    if (r.cobro.metodo === "push") {
+      $("cobro-texto").textContent = "Te llegó una solicitud de cobro CoDi al celular. Acéptala en tu app del banco.";
+    } else {
+      $("cobro-texto").textContent = "Escanea este QR con la app de tu banco para pagar con CoDi.";
+      if (window.QRCode && r.cobro.qr) { const c = document.createElement("canvas"); $("qr").appendChild(c); QRCode.toCanvas(c, r.cobro.qr, { width: 220 }); }
+    }
+    await cargarLotes(); abrirLote(r.lote.lote_id, true);
+  } catch (e) { aviso(e.message, "critical"); $("btn-cobrar").removeAttribute("disabled"); }
+}
+
+async function cargarEstado() {
+  estado = await api("/api/estado");
+  const t = estado.tienda;
+  $("marca-nombre").value = t.nombre || ""; $("marca-logo").value = t.logo_url || ""; $("marca-color").value = t.color || "#E4572E";
+  $("pey-estado").textContent = t.pey_conectada ? "pey conectado. El comprador paga a la cuenta de tu tienda." :
+    "Para vender tarjetas, el comprador paga a la cuenta de pey de tu tienda. Conéctala aquí.";
+  const adeudo = t.adeudo || 0;
+  $("adeudo").textContent = adeudo > 0 ? `Servicio pendiente de pago: ${mxn(adeudo)}` : "Sin pagos pendientes.";
+  $("btn-servicio").classList.toggle("oculto", adeudo <= 0);
+  if (estado.demo) aviso("Modo demo: cada cobro CoDi es de 1 centavo.", "warning");
+}
+
+async function cargarLotes() {
+  const { lotes } = await api("/api/lotes");
+  $("lotes").innerHTML = lotes.length ? lotes.map((l) => `<tr><td>${txt(l.num_ref)}</td><td>${txt(l.modo)}</td>` +
+    `<td>${l.n}</td><td>${mxn(l.total)}</td><td>${badge(l.estado)}${l.alerta ? "<br><small>" + txt(l.alerta) + "</small>" : ""}</td>` +
+    `<td><s-button data-lote="${txt(l.lote_id)}">Ver</s-button></td></tr>`).join("") :
+    `<tr><td colspan="6">Todavía no hay lotes.</td></tr>`;
+  document.querySelectorAll("[data-lote]").forEach((b) => b.addEventListener("click", () => abrirLote(b.dataset.lote)));
+}
+
+async function abrirLote(loteId, seguir = false) {
+  loteAbierto = loteId; clearInterval(sondeo);
+  const pintar = async () => {
+    const r = await api(`/api/lotes/${loteId}`);
+    $("detalle").classList.remove("oculto");
+    $("detalle").setAttribute("heading", `Tarjetas del lote ${r.lote.num_ref} · ${ESTADOS[r.lote.estado] || r.lote.estado}`);
+    $("btn-reintentar").classList.toggle("oculto", r.lote.estado !== "fallo_parcial");
+    $("tarjetas").innerHTML = r.tarjetas.map((t) => {
+      const e = t.entrega || {};
+      let entrega = "";
+      if (e.lista && e.plan_b) entrega = txt(e.nota);
+      else if (e.lista) entrega = `<span class="acciones"><a class="boton wa" target="_blank" rel="noopener" href="${txt(e.whatsapp)}">WhatsApp</a>` +
+        `<a class="boton" target="_blank" rel="noopener" href="${txt(e.correo)}">Correo</a>` +
+        `<a class="boton" target="_blank" rel="noopener" href="${txt(e.url_tarjeta)}">Ver tarjeta</a></span>`;
+      const para = [t.nombre, t.whatsapp, t.correo].filter(Boolean).map(txt).join("<br>");
+      return `<tr><td>${t.indice + 1}</td><td>${mxn(t.monto)}${t.ultimos ? "<br><small>•••• " + txt(t.ultimos) + "</small>" : ""}</td>` +
+        `<td>${para || "Sin asignar"}</td><td>${badge(t.estado)}${t.error ? "<br><small>" + txt(t.error) + "</small>" : ""}</td><td>${entrega}</td></tr>`;
+    }).join("");
+    if (["emitido", "fallo_parcial"].includes(r.lote.estado)) { clearInterval(sondeo); $("cobro").classList.add("oculto"); cargarLotes(); cargarEstado(); }
+  };
+  await pintar();
+  if (seguir) sondeo = setInterval(() => pintar().catch(() => {}), 3000);
+}
+
+async function descargarCsv() {
+  const texto = await api(`/api/lotes/${loteAbierto}/csv`);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([texto], { type: "text/csv" })); a.download = `tarjetitas-${loteAbierto}.csv`; a.click();
+}
+
+$("reparto").addEventListener("change", () => $("caja-montos").classList.toggle("oculto", $("reparto").value !== "manual"));
+["modo", "n", "total", "reparto", "montos"].forEach((id) => $(id).addEventListener("input", () => $("btn-cobrar").setAttribute("disabled", "")));
+$("btn-previa").addEventListener("click", vistaPrevia);
+$("btn-cobrar").addEventListener("click", cobrar);
+$("btn-csv").addEventListener("click", () => descargarCsv().catch((e) => aviso(e.message, "critical")));
+$("btn-reintentar").addEventListener("click", async () => {
+  try { await api(`/api/lotes/${loteAbierto}/reintentar`, { method: "POST" }); abrirLote(loteAbierto, true); } catch (e) { aviso(e.message, "critical"); }
+});
+$("btn-marca").addEventListener("click", async () => {
+  try { await api("/api/marca", { method: "POST", body: JSON.stringify({ nombre: $("marca-nombre").value,
+    logo_url: $("marca-logo").value.trim(), color: $("marca-color").value }) }); shopify.toast.show("Marca guardada"); }
+  catch (e) { aviso(e.message, "critical"); }
+});
+$("btn-pey").addEventListener("click", async () => {
+  try { const r = await api("/api/pey", { method: "POST", body: JSON.stringify({ api_key: $("pey-llave").value,
+    webhook_secret: $("pey-whsec").value, bank_account_id: $("pey-cuenta").value }) });
+    ["pey-llave", "pey-whsec", "pey-cuenta"].forEach((id) => ($(id).value = ""));
+    aviso("pey conectado. Registra este webhook en pey: " + r.webhook_url, "success"); cargarEstado(); }
+  catch (e) { aviso(e.message, "critical"); }
+});
+$("btn-servicio").addEventListener("click", async () => {
+  try { const r = await api("/api/servicio", { method: "POST", body: JSON.stringify({ telefono_pago: $("telefono").value }) });
+    $("cobro").classList.remove("oculto"); $("qr").innerHTML = "";
+    $("cobro-texto").textContent = r.metodo === "push" ? "Te llegó el cobro del servicio al celular." : "Escanea el QR para pagar el servicio.";
+    if (r.qr && window.QRCode) { const c = document.createElement("canvas"); $("qr").appendChild(c); QRCode.toCanvas(c, r.qr, { width: 220 }); } }
+  catch (e) { aviso(e.message, "critical"); }
+});
+
+cargarEstado().then(cargarLotes).catch((e) => aviso(e.message, "critical"));
+</script>
+</body>
+</html>
