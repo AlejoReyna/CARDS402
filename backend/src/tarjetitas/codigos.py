@@ -1,0 +1,59 @@
+"""Códigos de tarjeta y tokens de la página pública, derivados con HMAC.
+
+El código completo nunca se guarda: se vuelve a calcular con la llave secreta. Como depende
+solo de (lote_id, índice), sirve también de llave de idempotencia: reintentar la emisión de
+la misma tarjeta manda el mismo código, y Shopify rechaza un código repetido.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+
+# 32 símbolos sin I, O, 0 ni 1, para que se lea bien en un mensaje.
+ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+LARGO_CODIGO = 16  # Shopify acepta de 8 a 20 letras y dígitos
+
+
+def _hmac(llave: bytes, proposito: str, mensaje: str) -> bytes:
+    return hmac.new(llave, f"{proposito}:{mensaje}".encode(), hashlib.sha256).digest()
+
+
+def _base32(datos: bytes, largo: int) -> str:
+    numero = int.from_bytes(datos, "big")
+    salida = []
+    for _ in range(largo):
+        numero, resto = divmod(numero, 32)
+        salida.append(ALFABETO[resto])
+    return "".join(salida)
+
+
+def codigo_tarjeta(llave: bytes, lote_id: str, indice: int) -> str:
+    return _base32(_hmac(llave, "codigo", f"{lote_id}:{indice}"), LARGO_CODIGO)
+
+
+def ultimos(codigo: str, n: int = 4) -> str:
+    return codigo[-n:]
+
+
+def enmascarar(codigo: str) -> str:
+    return "•••• " + ultimos(codigo)
+
+
+def agrupar_codigo(codigo: str) -> str:
+    """ABCD EFGH JKLM NPQR, como lo muestra Shopify."""
+    return " ".join(codigo[i : i + 4] for i in range(0, len(codigo), 4))
+
+
+def token_pagina(llave: bytes, lote_id: str, indice: int) -> str:
+    firma = _base32(_hmac(llave, "pagina", f"{lote_id}:{indice}"), 20)
+    return f"{lote_id}.{indice}.{firma}"
+
+
+def leer_token_pagina(llave: bytes, token: str) -> tuple[str, int] | None:
+    partes = token.split(".")
+    if len(partes) != 3 or not partes[1].isdigit():
+        return None
+    lote_id, indice = partes[0], int(partes[1])
+    if not hmac.compare_digest(token_pagina(llave, lote_id, indice), token):
+        return None
+    return lote_id, indice
