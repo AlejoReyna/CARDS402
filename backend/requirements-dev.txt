@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+moto[dynamodb,secretsmanager]>=5
+boto3>=1.34
