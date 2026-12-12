@@ -4,7 +4,7 @@ Secreto de la app (APP_SECRET_ID), JSON:
 {
   "apps": {"<client_id monetta>": "<client secret>", "<client_id segunda>": "<client secret>"},
   "pey": {"api_key": "...", "webhook_secret": "whsec_...", "bank_account_id": "..."},
-  "llave_codigos": "<64 hex aleatorios>",
+  "llave_codigos": "<generada por CDK, 64 caracteres>",
   "variantes_plan_b": {"monetta.myshopify.com": "gid://shopify/ProductVariant/..."}
 }
 Secreto por tienda que vende (STORE_SECRET_PREFIX + tienda):
@@ -12,6 +12,7 @@ Secreto por tienda que vende (STORE_SECRET_PREFIX + tienda):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 
 import boto3
@@ -38,7 +39,11 @@ class Secretos:
         return self.app().get("pey", {})
 
     def llave_codigos(self) -> bytes:
-        return bytes.fromhex(self.app()["llave_codigos"])
+        """CDK la genera al crear el secreto. Cambiarla invalida los códigos y ligas ya emitidos."""
+        valor = str(self.app().get("llave_codigos") or "")
+        if len(valor) < 32:
+            raise RuntimeError("llave_codigos falta o es muy corta en el secreto de la app")
+        return hashlib.sha256(valor.encode()).digest()
 
     def variante_plan_b(self, tienda: str) -> str | None:
         return (self.app().get("variantes_plan_b") or {}).get(tienda)

@@ -1,0 +1,10 @@
+{
+  "app": "python3 app.py",
+  "cli-telemetry": false,
+  "context": {
+    "demo_cent_mode": "1",
+    "emisor": "giftcard_api",
+    "tarifa_centavos": "1500",
+    "shopify_api_version": "2026-10"
+  }
+}
