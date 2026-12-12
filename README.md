@@ -1,115 +1,132 @@
 # Tarjetitas
 
-Tarjetitas emite tarjetas de regalo nativas de Shopify para otras tiendas, cobradas con CoDi vía pey.
-Una tienda pide un lote ("10 tarjetas, $500 en total, a partes iguales"), se paga con un solo cobro CoDi,
-y la app crea las tarjetas en esa tienda y las entrega por WhatsApp, correo o CSV. Cada tarjeta solo se
-canjea en la tienda que la emitió, en su checkout oficial.
+**Tarjetas de regalo nativas de Shopify, cobradas con CoDi y entregadas por WhatsApp.**
 
-Hecho para el bounty de Shopify del Hackatón México 2026 (Pey · AI Builders México).
-Stack: AWS CDK + API Gateway (HTTP API) + Lambda en Python 3.12 + DynamoDB, en us-east-2.
+Una tienda de Shopify pide un lote ("10 tarjetas, $500 en total, a partes iguales"), lo paga con un
+solo cobro CoDi vía pey, y Tarjetitas crea las tarjetas en esa tienda y las reparte por WhatsApp,
+correo o CSV. Cada tarjeta se canjea en el checkout oficial de la tienda que la emitió, con el
+método nativo de Shopify.
 
-## Cómo funciona
+Hecho para el **bounty de Shopify del Hackatón México 2026 (pey · AI Builders México)**.
+
+| | |
+| --- | --- |
+| Video (máx. 3 min) | _pendiente: liga de YouTube_ |
+| Demo pública | _pendiente: ver "Probarlo" abajo_ |
+| API en producción | _pendiente: salida `ApiUrl` de `cdk deploy`_ |
+| Stack | AWS CDK · API Gateway (HTTP API) · Lambda en Python 3.12 · DynamoDB · Secrets Manager (us-east-2) |
+| Cobros | CoDi vía pey (`POST /codi/pn` push y `POST /codi/qr`), webhooks Standard Webhooks |
+
+## El problema
+
+En diciembre las empresas regalan tarjetas de regalo: aguinaldo en especie, intercambio navideño,
+premios a clientes o a su equipo. En Shopify las tarjetas se crean una por una en el admin, y las apps
+que hacen lotes cobran en dólares con tarjeta, entregan por correo y están en inglés. Ninguna cobra el
+pedido con CoDi ni entrega por WhatsApp, que es como se mueve México.
+
+## Qué hace
+
+1. **Se arma el lote dentro del admin de Shopify.** El panel es una app embebida (App Bridge y Polaris).
+   Eliges cuántas tarjetas, el total y el reparto: a partes iguales o a mano. El panel muestra el
+   reparto exacto antes de cobrar ($100 entre 3 = 33.34, 33.33 y 33.33).
+2. **Un solo cobro CoDi.** Push al celular si das un número, o QR si no. Todo el dinero se maneja en
+   centavos enteros.
+3. **Reacciona al pago.** Cuando llega el webhook de pey, Tarjetitas verifica la firma, la cuenta y el
+   monto, marca el pago como procesado y el lote como pagado en una sola transacción de DynamoDB, y
+   dispara la emisión. Un webhook repetido no hace nada, y un monto que no coincide no emite.
+4. **Crea las tarjetas en la tienda** con `giftCardCreate` del Admin API de Shopify. Aparecen en
+   Productos > Tarjetas de regalo como cualquier otra.
+5. **Las entrega.** Por cada tarjeta: un enlace de WhatsApp con el mensaje listo, un enlace de correo,
+   una página pública de la tarjeta con el logo y el color de la tienda, y el CSV del lote.
+
+### Dos modos
 
 | Modo | Quién paga | A qué cuenta de pey | La tarifa de Tarjetitas |
 | --- | --- | --- | --- |
-| Regalar | La tienda | Tarjetitas | Es el cobro del lote |
-| Vender | La empresa que compra | La tienda | Se anota como adeudo y la tienda la paga aparte desde el panel |
+| Regalar | La tienda (promociones, empleados, clientes) | La de Tarjetitas | Es el cobro del lote ($15 por tarjeta) |
+| Vender | La empresa que le compra el lote a la tienda | La de la tienda | Se anota como adeudo y la tienda la paga aparte desde el panel |
 
-1. En el panel (dentro del admin de Shopify) se arma el lote: modo, N, total, reparto a partes iguales
-   o a mano, y destinatarios opcionales. El panel muestra el reparto antes de cobrar.
-2. Se crea el lote en DynamoDB (`pendiente_pago`) con los montos en centavos y se pide a pey un cobro
-   CoDi por push (si hay celular) o QR, con `lote_id` en la metadata.
-3. Llega el webhook de pey (Standard Webhooks). Se verifica la firma, la cuenta y el monto, y en una sola
-   transacción se marca el cobro como procesado y el lote como `pagado`. Un webhook repetido no hace nada.
-4. La Lambda `emisor` llama a `giftCardCreate` una vez por tarjeta. El código de cada tarjeta se deriva
-   con HMAC de `lote_id` + índice: si se reintenta, Shopify rechaza el código repetido y se recupera la
-   tarjeta existente, así que nunca se emite dos veces. Si una falla, se reintenta solo esa.
-5. Por tarjeta: enlace de WhatsApp con el mensaje listo, enlace de correo, página de la tarjeta con la marca
-   de la tienda, y CSV del lote. El código completo no se guarda; se vuelve a calcular al entregarlo.
+Tarjetitas nunca recibe el valor de las tarjetas: en modo vender ese dinero cae directo en la CLABE de
+la tienda. Cada tarjeta sirve solo en la tienda que la emitió.
 
-Reparto: todo en centavos enteros; el residuo va a las primeras tarjetas ($100 entre 3 = 33.34, 33.33,
-33.33); 1 ≤ N ≤ 100; mínimo $1 por tarjeta; en modo manual la suma debe ser exactamente el total.
+## Lo que lo hace confiable
 
-## Estructura
+- **Nunca se emite dos veces.** El código de cada tarjeta se deriva con HMAC de `lote_id` + índice. Si
+  la emisión se reintenta, Shopify rechaza el código repetido y Tarjetitas recupera la tarjeta que ya
+  existe.
+- **Reintento por tarjeta.** Si una tarjeta falla a medio lote, el lote queda en "Faltan tarjetas" y el
+  botón "Reintentar las que fallaron" emite solo esas.
+- **Webhooks firmados.** Verificación de Standard Webhooks con tolerancia de 5 minutos, y un endpoint
+  de webhook por cuenta de pey (la de Tarjetitas o la de cada tienda que vende).
+- **Códigos que no se guardan.** El código completo no vive en la base: se vuelve a calcular al
+  entregarlo. Las llaves de pey y de Shopify viven en Secrets Manager.
+- **Sin pantalla de OAuth propia.** La app usa token exchange de Shopify: al abrirla en el admin, el
+  backend cambia el token de sesión por un token offline de la tienda.
+- **Modo demo.** Con `demo_cent_mode=1` cada cobro CoDi es de 1 centavo real, para probar el flujo
+  completo sin gastar. Las tarjetas sí se crean con su valor completo.
+
+## Arquitectura
 
 ```
-backend/
-  app.py, cdk.json          app de CDK (stack "Tarjetitas")
-  infra/stack.py            HTTP API, 4 Lambdas, tabla DynamoDB, secreto
-  src/tarjetitas/
-    dominio.py              reparto, validaciones, tarifa, estados
-    codigos.py              código de tarjeta y token de su página (HMAC)
-    pey.py, webhooks.py     cobro CoDi y verificación de Standard Webhooks
-    shopify.py              token de sesión, token exchange, GraphQL del Admin
-    emisores.py             interfaz Emisor: giftcard_api y orden_borrador (plan B)
-    repo.py                 DynamoDB de tabla única
-    servicio.py             casos de uso
-    entrega.py              WhatsApp, correo, CSV
-    handlers/               app, pey_webhook, emisor, tarjeta
-    panel/index.html        panel embebido (App Bridge + Polaris web components)
-  tests/                    pytest con moto, pey y Shopify simulados
-shopify-app/                configuración de las 2 apps custom (mismo código)
+Admin de Shopify ─(panel embebido, token de sesión)─► API Gateway ─► Lambda app ─► DynamoDB
+                                                                        │          (tiendas, lotes,
+                                                 pey /codi/pn o /codi/qr ◄┘          tarjetas, pagos)
+Celular con CoDi ─paga─► pey ─webhook firmado─► Lambda pey_webhook ─► Lambda emisor ─► giftCardCreate
+Destinatario ◄─ WhatsApp o correo ─ página pública /t/{token} ◄─ Lambda tarjeta
 ```
 
-## Probar en local
+- `backend/infra/stack.py`: el stack de CDK (HTTP API, 4 Lambdas ARM en Python 3.12, tabla única de
+  DynamoDB con un GSI, Secrets Manager).
+- `backend/src/tarjetitas/`: dominio (reparto y validaciones), pey, firmas de webhooks, Shopify
+  (token de sesión, token exchange, GraphQL), emisores, repositorio de DynamoDB, casos de uso,
+  entrega y el panel.
+- `backend/tests/`: 48 pruebas con pytest y moto (pey y Shopify simulados), incluida una del synth.
+- `shopify-app/`: configuración de las 2 apps custom (mismo código, una por tienda).
+
+## Probarlo
+
+**Como jurado, sin instalar nada:**
+
+1. Mira el video.
+2. Abre una tarjeta de muestra del lote de demo: _pendiente: liga `/t/...`_.
+3. Canjéala en la tienda de demo: _pendiente: URL y contraseña de la tienda de desarrollo_. En el
+   checkout, escribe el código en "Código de descuento o tarjeta de regalo".
+
+**En local:**
 
 ```bash
 cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest                      # 48 pruebas
-npx aws-cdk@2 synth -q      # o `cdk synth -q` si tienes el CLI
+npx aws-cdk@2 synth -q      # synth limpio
 ```
 
-## Despliegue (lo que hace Alexis)
+**Desplegarlo:** los pasos están en [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).
 
-Nada de esto se ha hecho todavía. Las llaves van en Secrets Manager, nunca en el chat ni en el repo.
+## Declaración de componentes previos y de terceros
 
-1. **Permiso de Monetta.** Pide por escrito al dueño de monetta.mx el permiso para instalar la app y crear
-   tarjetas de regalo. Revisa que la tienda tenga activadas las tarjetas de regalo.
-2. **Prueba de 10 minutos de `giftCardCreate` en Basic.** Con la app Shopify GraphiQL en monetta.mx:
-   ```graphql
-   mutation { giftCardCreate(input: {initialAmount: {amount: "1.00", currencyCode: MXN}, note: "Prueba Tarjetitas"}) {
-     giftCard { id lastCharacters } userErrors { field code message } } }
-   ```
-   Si sale bien, desactívala con `giftCardDeactivate(id: "<id>")`. Si sale un error de plan o de permiso,
-   la demo en monetta.mx va con el plan B (paso 9) o solo en tiendas de desarrollo.
-3. **Repo privado.** Crea el repo y sube este: `git remote add origin <url> && git push -u origin main`.
-4. **AWS.** `cdk bootstrap aws://<cuenta>/us-east-2` una vez, y luego desde `backend/`:
-   `cdk deploy -c demo_cent_mode=1`. Guarda las salidas `ApiUrl` y `WebhookTarjetitas`.
-5. **Secreto `tarjetitas/app`.** CDK lo crea con `llave_codigos` ya generada; no la cambies después de
-   emitir tarjetas. Llena lo demás sin borrar esa llave:
-   ```bash
-   aws secretsmanager get-secret-value --secret-id tarjetitas/app --query SecretString --output text > s.json
-   # edita s.json: apps {client_id: secreto} de las 2 apps; pey.api_key, pey.webhook_secret (whsec_...), pey.bank_account_id
-   aws secretsmanager put-secret-value --secret-id tarjetitas/app --secret-string file://s.json && rm s.json
-   ```
-6. **pey.** Registra `WebhookTarjetitas` como URL de webhook de la cuenta de Tarjetitas. Una tienda que
-   vende conecta su propia cuenta desde el panel, y el panel le dice qué URL registrar en su pey.
-7. **Shopify.** Sigue `shopify-app/README.md`: 2 apps custom en el Dev Dashboard, `client_id` y `API_URL`
-   en cada `.toml`, `shopify app deploy --config monetta`, e instalación desde la liga del Dev Dashboard.
-   Si el Dev Dashboard pide lista de IPs permitidas para tiendas fuera de tu organización, agrega el ASN de AWS.
-8. **Demo.** En el panel: lote de 10 · $500 · a partes iguales, cobro CoDi de 1 centavo (modo demo), las
-   tarjetas aparecen en Productos > Tarjetas de regalo, una sale por WhatsApp, y se canjea en el checkout.
-9. **Plan B**, si `giftCardCreate` no funciona en Basic: agrega `write_draft_orders` a los scopes, pon el
-   id de la variante de un producto tarjeta de regalo en `variantes_plan_b` del secreto, y
-   `cdk deploy -c emisor=orden_borrador`. Shopify genera los códigos y los manda por su correo.
-10. **Fuera del modo demo:** `cdk deploy -c demo_cent_mode=0` cobra los montos reales.
+- **Código propio:** todo el código de este repositorio se escribió para el Hackatón México 2026, a
+  partir del 12 de diciembre de 2026. No incluye código de proyectos anteriores.
+- **Conocimiento previo, sin código:** el formato de la API de pey (rutas `/codi/pn` y `/codi/qr`,
+  campos del cobro y eventos `codi.pn.payment_received` y `codi.qr.payment_received`) se tomó de la
+  documentación pública de pey y del adaptador de pey de Clabe402, otro proyecto del mismo autor para
+  este mismo hackatón. Aquí se reescribió en Python; no se copió código de Clabe402.
+- **Bibliotecas de terceros:** `aws-cdk-lib` y `constructs` (infraestructura), `boto3` (incluido en
+  Lambda), App Bridge y Polaris web components (CDN de Shopify), `qrcode` 1.5.4 (jsDelivr) para dibujar
+  el QR en el panel, y `pytest` y `moto` para las pruebas. La verificación de Standard Webhooks está
+  escrita aquí con la biblioteca estándar de Python.
+- **Servicios:** AWS, Shopify Admin API y pey.
 
-## Declaración de componentes previos
+El detalle está en [docs/DECLARACION_COMPONENTES.md](docs/DECLARACION_COMPONENTES.md).
 
-- El código de este repo se escribió desde cero para el hackatón, el 12 de diciembre de 2026.
-- El formato de la API de pey (rutas `/codi/pn` y `/codi/qr`, campos del cobro y eventos
-  `codi.*.payment_received`) se tomó del adaptador de pey de Clabe402, otro proyecto del mismo autor para
-  el mismo hackatón. Aquí se reescribió en Python; no se copió código.
-- Bibliotecas de terceros: `aws-cdk-lib` y `constructs` (infraestructura), `boto3` (incluido en Lambda),
-  App Bridge y Polaris web components (CDN de Shopify), `qrcode` (jsDelivr) para dibujar el QR en el panel,
-  y `pytest` y `moto` para las pruebas.
+## Lo que falta verificar
 
-## Lo que no está verificado
-
-- `giftCardCreate` en una tienda Basic real con una app custom: la documentación de Shopify dice que funciona;
-  en el foro hay quien dice que no. Es la prueba del paso 2.
-- El plan B (orden borrador marcada como pagada) no se ha probado contra Shopify.
-- El formato de pey viene de un adaptador que funciona en producción, pero no se llamó a pey desde aquí.
-- La política 1.1.2 de la App Store no aplica a apps custom; queda como pregunta para el jurado si se publica.
+- `giftCardCreate` con una app custom en una tienda de plan Basic. La documentación de Shopify dice que
+  la API de tarjetas está abierta a todas las apps desde septiembre de 2024; en el foro hay quien dice
+  que no. Si falla, el plan B (`cdk deploy -c emisor=orden_borrador`) crea una orden borrador de un
+  producto tarjeta de regalo, y Shopify genera y manda los códigos.
+- La primera llamada real a pey: el formato sigue la documentación pública de pey y un adaptador que
+  ya cobra en producción, pero este backend todavía no ha hecho un cobro real.
+- La regla 1.1.2 de la App Store de Shopify (no saltarse el checkout) aplica a apps públicas, no a apps
+  custom. Si Tarjetitas se publicara en la App Store, el modo vender tendría que revisarse.
