@@ -1,0 +1,21 @@
+# App custom de Tarjetitas para monetta-staging.myshopify.com (desarrollo) y después monetta.mx.
+# Mismo código y mismo backend para las dos apps; solo cambian client_id y las URLs.
+# Reemplaza CLIENT_ID_MONETTA por el client_id del Dev Dashboard y API_URL por la salida ApiUrl de cdk deploy.
+client_id = "CLIENT_ID_MONETTA"
+name = "Tarjetitas para Monetta"
+application_url = "https://API_URL/app/CLIENT_ID_MONETTA"
+embedded = true
+
+[access_scopes]
+# write_gift_cards incluye la lectura. Para el plan B (EMISOR=orden_borrador) agrega write_draft_orders.
+scopes = "write_gift_cards"
+
+[auth]
+redirect_urls = ["https://API_URL/app/CLIENT_ID_MONETTA"]
+
+[webhooks]
+api_version = "2026-10"
+
+[build]
+automatically_update_urls_on_dev = false
+include_config_on_deploy = true
