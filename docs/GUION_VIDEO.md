@@ -1,6 +1,6 @@
 # Guion del video de Tarjetitas (máx. 3:00)
 
-- **Duración meta:** 2:50, para dejar margen. La voz son unas 390 palabras, a ritmo de plática.
+- **Duración meta:** 2:50, para dejar margen. La voz son unas 310 palabras: a ritmo de plática deja aire para las tomas.
 - **Modo al centro:** "regalar", porque cobra a la cuenta de pey de Tarjetitas y no necesita la cuenta de
   pey de Monetta. El modo "vender" sale en una línea. Si prefieres vender al centro, cambia la toma 3 y la 6.
 - **Qué grabar aparte:** pantalla de la compu (admin de Shopify) y pantalla del celular (app del banco y
