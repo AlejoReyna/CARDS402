@@ -1,57 +1,30 @@
-# Checklist de la demo pública de Tarjetitas
+# Checklist de demo pública y prueba real acotada
 
-El jurado pide (según tu resumen del bounty): que funcione en producción, un cobro CoDi real, que reaccione
-al resultado, una demo pública y un video de 3 minutos o menos. El panel vive dentro del admin de Shopify,
-así que el jurado no puede abrirlo. La demo pública es: el video, una tarjeta de muestra que cualquiera
-abre, y su canje en la tienda de desarrollo.
+## 1. Demo pública interactiva (`/demo`, sin instalación ni dinero real)
 
-## Un día antes
+La demo pública permite que cualquier miembro del jurado pruebe el producto completo en 60 segundos sin invitación:
 
-- [ ] `cdk deploy -c demo_cent_mode=1` hecho, y `ApiUrl` anotada en el README.
-- [ ] Secreto `tarjetitas/app` con las 2 apps de Shopify y la llave, el `whsec_` y el `bankAccountId` de tu
-      cuenta de pey. La `llave_codigos` que creó CDK sigue igual.
-- [ ] Webhook de pey registrado con la salida `WebhookTarjetitas`.
-- [ ] Tarjetas de regalo activadas en monetta.mx y en la tienda de desarrollo (Configuración > Tarjetas de
-      regalo).
-- [ ] App instalada en las 2 tiendas. Al abrirla, el panel carga y no sale "App desconocida".
-- [ ] "Marca de la tarjeta" llena en cada tienda: logo con liga https y color distinto en cada una.
-- [ ] Tienda de desarrollo con el gateway de prueba de Shopify activado, para que un canje se pueda
-      terminar sin pagar.
+- [ ] URL pública de `/demo` accesible en ventana incógnito desde escritorio y celular.
+- [ ] Rótulo persistente visible: **«Simulación · sin cobro ni saldo real»**.
+- [ ] **«Probar con tres regalos»** calcula `$100.00` -> `1 × $33.34 + 2 × $33.33`, Tarifa `$45.00` y Cargo CoDi `$45.00`.
+- [ ] Escenario opcional **«¿Qué pasa si falla una tarjeta?»** termina en `2/3`, **«Recuperar tarjeta pendiente»** completa `3/3` con el mismo cobro, y **«Repetir webhook de pey»** confirma `duplicado` (1 cobro, 3 tarjetas).
+- [ ] **«Vista previa WhatsApp»** y **«Vista móvil del regalo»** muestran el código enmascarado primero y revelación explícita al pulsar **«Revelar código»**, sin llamar a servicios reales.
+- [ ] Cero errores de consola, cero peticiones 404/500 y cero salidas a pey, Shopify o WhatsApp reales.
 
-## Ensayo completo (con 1 centavo, antes de grabar)
+## 2. Prueba productiva real acotada (para evidencia del video y del bounty)
 
-- [ ] Lote de 2 tarjetas en la tienda de desarrollo, con push a tu celular. Te llega el cobro y lo pagas.
-- [ ] El lote pasa a "Pagado" y luego a "Emitido" sin recargar. Si se queda en "Esperando pago", revisa
-      en CloudWatch los logs de `PeyWebhook`: `firma_invalida`, `ignorado` o `monto_incorrecto` dicen
-      qué falló. Es la primera vez que este backend habla con pey.
-- [ ] Las 2 tarjetas aparecen en Productos > Tarjetas de regalo.
-- [ ] El botón de WhatsApp abre el mensaje con la liga de la tarjeta, y la página `/t/...` muestra monto,
-      código y marca.
-- [ ] El código se aplica en el checkout de la tienda de desarrollo.
-- [ ] Repite el lote con QR (celular vacío) y paga escaneando con tu banco.
+> **Importante:** Shopify no admite transacciones reales con tarjetas de regalo en tiendas de desarrollo. Para demostrar canje en checkout necesitas una tienda real autorizada (ver [MONETTA.md](MONETTA.md)).
 
-## Grabación
+- [ ] Permiso escrito del dueño de la tienda obtenido por separado (instalación, presupuesto, checkout, video, uso de marca).
+- [ ] Stack productivo desplegado con `PILOTO_HABILITADO=1`, `TIENDAS_AUTORIZADAS`, `OPERADORES_AUTORIZADOS`, vigencia y topes atómicos.
+- [ ] Credenciales de pey exclusivas de Tarjetitas configuradas en `tarjetitas/produccion/app` y webhook registrado.
+- [ ] Un único lote autorizado de 3 tarjetas (`$100.00` -> `$33.34 / $33.33 / $33.33`, tarifa `$45.00`), 1 push CoDi real aprobado desde tu celular, verificación de llegada del webhook y creación de 3 tarjetas nativas en *Productos > Tarjetas de regalo*.
+- [ ] Entrega asistida por WhatsApp a tu propio número de prueba, apertura de `/t/{token}` en celular, revelación del código y aplicación en el checkout oficial (sin completar compra salvo autorización expresa).
+- [ ] Medición de tiempo manual vs. Tarjetitas anotada en [MEDICION_AHORRO.md](MEDICION_AHORRO.md).
 
-- [ ] Sigue [GUION_VIDEO.md](GUION_VIDEO.md). Lote de 10 · $500 · a partes iguales en monetta.mx.
-- [ ] En destinatarios pon al menos una línea con tu propio WhatsApp, para que el envío se vea en tu
-      celular. No uses números de otras personas sin su permiso.
-- [ ] Notificaciones del celular en silencio, salvo la del banco. Que no se vean saldos, CLABE completa,
-      llaves ni el portal de pey.
-- [ ] Video de 3:00 o menos, subido a YouTube como "No listado".
+## 3. Limpieza obligatoria inmediatamente después de grabar
 
-## Después de grabar
-
-- [ ] **Desactiva en monetta.mx las 10 tarjetas de la demo.** En modo demo se pagan con 1 centavo, pero
-      valen $50 cada una de verdad en esa tienda. Productos > Tarjetas de regalo > cada una > Desactivar.
-- [ ] Deja activa una tarjeta de muestra **solo en la tienda de desarrollo**, y pon su liga `/t/...` en el
-      README y en el formulario. Nunca publiques la liga de una tarjeta de monetta.mx.
-- [ ] Pon en el README y en el formulario: video, repositorio, `ApiUrl`, URL y contraseña de la tienda
-      de desarrollo.
-- [ ] Deja el stack desplegado y el modo demo encendido hasta que pase el jurado (anuncio el 19 de
-      diciembre, según pey.build).
-
-## Si el jurado quiere probar un lote él mismo
-
-Puedes invitar a alguien del jurado como colaborador o personal de la tienda de desarrollo, si Shopify te
-lo permite en ese tipo de tienda. Con eso abre la app en el admin y hace un lote de 1 centavo con su propio
-CoDi. No lo he comprobado.
+- [ ] Revocar todos los enlaces `/t/{token}` desde el panel de Tarjetitas.
+- [ ] Desactivar **todas** las tarjetas de prueba reales en Shopify (`giftCardDeactivate`) y comprobar saldo residual `$0.00 MXN`.
+- [ ] Verificar que el video (< 3:00, YouTube «No listado») no muestra llaves, CLABE completa, datos personales de terceros ni códigos canjeables activos.
+- [ ] Nunca entregar enlaces o códigos canjeables de una tienda real al jurado.

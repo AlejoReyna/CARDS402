@@ -1,13 +1,15 @@
-"""Secrets Manager. Nunca se guardan llaves en el código ni en DynamoDB.
+"""Secrets Manager. Nunca se guardan llaves ni tokens offline en código ni en DynamoDB.
 
 Secreto de la app (APP_SECRET_ID), JSON:
 {
-  "apps": {"<client_id monetta>": "<client secret>", "<client_id segunda>": "<client secret>"},
+  "apps": {"<client_id>": "<client secret>"},
   "pey": {"api_key": "...", "webhook_secret": "whsec_...", "bank_account_id": "..."},
   "llave_codigos": "<generada por CDK, 64 caracteres>",
-  "variantes_plan_b": {"monetta.myshopify.com": "gid://shopify/ProductVariant/..."}
+  "variantes_plan_b": {}
 }
-Secreto por tienda que vende (STORE_SECRET_PREFIX + tienda):
+Secreto de Shopify por tienda (STORE_SECRET_PREFIX + tienda + "/shopify"):
+{"client_id": "...", "access_token": "shpat_..."}
+Secreto de pey por tienda (solo si modo vender se habilita explícitamente, STORE_SECRET_PREFIX + tienda):
 {"api_key": "...", "webhook_secret": "whsec_...", "bank_account_id": "..."}
 """
 from __future__ import annotations
@@ -26,6 +28,7 @@ class Secretos:
         self.cliente = cliente or boto3.client("secretsmanager")
         self._app: dict | None = None
         self._tiendas: dict[str, dict | None] = {}
+        self._shopify_tokens: dict[str, dict | None] = {}
 
     def app(self) -> dict:
         if self._app is None:
@@ -48,19 +51,16 @@ class Secretos:
     def variante_plan_b(self, tienda: str) -> str | None:
         return (self.app().get("variantes_plan_b") or {}).get(tienda)
 
-    def tienda(self, tienda: str) -> dict | None:
-        if tienda not in self._tiendas:
-            try:
-                valor = self.cliente.get_secret_value(SecretId=self.prefijo + tienda)["SecretString"]
-                self._tiendas[tienda] = json.loads(valor)
-            except ClientError as e:
-                if e.response["Error"]["Code"] != "ResourceNotFoundException":
-                    raise
-                self._tiendas[tienda] = None
-        return self._tiendas[tienda]
+    def _leer_secreto(self, nombre: str) -> dict | None:
+        try:
+            valor = self.cliente.get_secret_value(SecretId=nombre)["SecretString"]
+            return json.loads(valor)
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "ResourceNotFoundException":
+                raise
+            return None
 
-    def guardar_tienda(self, tienda: str, datos: dict) -> None:
-        nombre = self.prefijo + tienda
+    def _escribir_secreto(self, nombre: str, datos: dict) -> None:
         texto = json.dumps(datos)
         try:
             self.cliente.put_secret_value(SecretId=nombre, SecretString=texto)
@@ -68,4 +68,45 @@ class Secretos:
             if e.response["Error"]["Code"] != "ResourceNotFoundException":
                 raise
             self.cliente.create_secret(Name=nombre, SecretString=texto)
+
+    def tienda(self, tienda: str) -> dict | None:
+        if tienda not in self._tiendas:
+            self._tiendas[tienda] = self._leer_secreto(self.prefijo + tienda)
+        return self._tiendas[tienda]
+
+    def guardar_tienda(self, tienda: str, datos: dict) -> None:
+        self._escribir_secreto(self.prefijo + tienda, datos)
         self._tiendas[tienda] = datos
+
+    def token_shopify(self, tienda: str) -> dict | None:
+        if tienda not in self._shopify_tokens:
+            self._shopify_tokens[tienda] = self._leer_secreto(f"{self.prefijo}{tienda}/shopify")
+        return self._shopify_tokens[tienda]
+
+    def guardar_token_shopify(
+        self,
+        tienda: str,
+        client_id: str,
+        access_token: str,
+        *,
+        refresh_token: str = "",
+        expires_at: int = 0,
+        refresh_token_expires_at: int = 0,
+    ) -> None:
+        datos: dict = {"client_id": client_id, "access_token": access_token}
+        if refresh_token:
+            datos["refresh_token"] = refresh_token
+        if expires_at:
+            datos["expires_at"] = int(expires_at)
+        if refresh_token_expires_at:
+            datos["refresh_token_expires_at"] = int(refresh_token_expires_at)
+        self._escribir_secreto(f"{self.prefijo}{tienda}/shopify", datos)
+        self._shopify_tokens[tienda] = datos
+
+    def invalidar_token_shopify(self, tienda: str) -> None:
+        datos = {"client_id": "", "access_token": ""}
+        try:
+            self._escribir_secreto(f"{self.prefijo}{tienda}/shopify", datos)
+        except ClientError:
+            pass
+        self._shopify_tokens[tienda] = None

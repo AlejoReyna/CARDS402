@@ -1,112 +1,408 @@
-"""Lambda `app`: panel embebido (GET /app/{client_id}) y su API (/api/...)."""
+"""Lambda `app`: panel embebido (GET /app/{client_id}), API (/api/...) y webhook de desinstalación."""
 from __future__ import annotations
 
 import html
+import json
+import os
 import re
+import time
 from pathlib import Path
 
 from .. import dominio as d
 from .. import servicio as s
 from ..entrega import csv_del_lote, entregas_del_lote
-from ..shopify import AdminGraphQL, ErrorShopify, TokenInvalido, token_exchange, verificar_token_sesion
-from .comun import base_url, contexto, cuerpo_json, encabezados, html_resp, json_resp, log
+from ..repo import ahora_iso
+from ..shopify import (
+    DOMINIO_TIENDA,
+    ErrorShopify,
+    ErrorShopifyAuth,
+    SesionShopify,
+    TokenInvalido,
+    consultar_info_tienda,
+    token_exchange,
+    token_requiere_renovacion,
+    verificar_sesion_detallada,
+    verificar_webhook_shopify,
+)
+from .comun import base_url, contexto, cuerpo_bytes, cuerpo_json, encabezados, html_resp, json_resp, log, query_params
 
-PANEL = (Path(__file__).resolve().parent.parent / "panel" / "index.html").read_text(encoding="utf-8")
-Q_TIENDA = "{ shop { name currencyCode primaryDomain { url } } }"
+PANEL_DIR = Path(__file__).resolve().parent.parent / "panel"
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
-def _info_tienda(tienda: str, access_token: str, version: str) -> dict:
-    shop = AdminGraphQL(tienda, access_token, version).ejecutar(Q_TIENDA)["shop"]
-    return {"nombre": shop["name"], "url_publica": shop["primaryDomain"]["url"], "moneda": shop["currencyCode"]}
+def _leer_panel_html() -> str:
+    return (PANEL_DIR / "index.html").read_text(encoding="utf-8")
+
+
+def _leer_asset(nombre: str) -> tuple[str, str] | None:
+    permitidos = {
+        "tema.css": "text/css; charset=utf-8",
+        "textos.js": "application/javascript; charset=utf-8",
+        "panel.js": "application/javascript; charset=utf-8",
+    }
+    if nombre not in permitidos:
+        return None
+    ruta = PANEL_DIR / nombre
+    if not ruta.exists():
+        return None
+    return permitidos[nombre], ruta.read_text(encoding="utf-8")
+
+
+def _registrar_prueba_sesion_staging(
+    tienda: str,
+    client_id: str,
+    *,
+    vista_previa_ok: bool | None = None,
+    graphql_ok: bool | None = None,
+    moneda: str | None = None,
+    scopes: list[str] | None = None,
+) -> None:
+    """Guarda evidencia no sensible de sesión embebida cuando corre el conector de staging."""
+    proof_path = os.environ.get("TARJETITAS_STAGING_PROOF_FILE", "").strip()
+    if not proof_path:
+        return
+    p = Path(proof_path)
+    actual = {}
+    if p.exists():
+        try:
+            actual = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            actual = {}
+    actual.update({
+        "tienda": tienda,
+        "client_id": client_id,
+        "token_exchange_ok": True,
+        "escrituras_comerciales": 0,
+        "actualizado": ahora_iso(),
+    })
+    if vista_previa_ok is not None:
+        actual["vista_previa_ok"] = bool(vista_previa_ok)
+    if graphql_ok is not None:
+        actual["graphql_ok"] = bool(graphql_ok)
+    if moneda is not None:
+        actual["moneda"] = moneda
+    if scopes is not None:
+        actual["scopes"] = list(scopes)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(actual, indent=2) + "\n", encoding="utf-8")
 
 
 def _instalar(ctx, tienda: str, client_id: str, token_sesion: str) -> dict:
     secreto = ctx.secretos.apps_shopify()[client_id]
     datos = (ctx.intercambio or token_exchange)(tienda, client_id, secreto, token_sesion)
-    info = {"nombre": tienda, "url_publica": f"https://{tienda}", "moneda": ctx.cfg.moneda}
+    access_token = datos["access_token"]
+    ahora_ts = int(time.time())
+    expires_in = int(datos.get("expires_in") or 0)
+    expires_at = ahora_ts + expires_in if expires_in > 0 else 0
+    refresh_token = str(datos.get("refresh_token") or "")
+    refresh_in = int(datos.get("refresh_token_expires_in") or 0)
+    refresh_expires_at = ahora_ts + refresh_in if refresh_in > 0 else 0
+    scopes_raw = str(datos.get("scope") or "")
+    scopes_intercambio = sorted({p.strip() for p in scopes_raw.split(",") if p.strip()})
+
+    info = {
+        "nombre": tienda,
+        "url_publica": f"https://{tienda}",
+        "moneda": "",
+        "scopes": scopes_intercambio,
+    }
+    graphql_ok = False
     try:
-        info = (ctx.info_tienda or _info_tienda)(tienda, datos["access_token"], ctx.cfg.shopify_api_version)
+        leida = (ctx.info_tienda or consultar_info_tienda)(tienda, access_token, ctx.cfg.shopify_api_version)
+        info.update({k: v for k, v in leida.items() if v is not None})
+        if not info.get("scopes") and scopes_intercambio:
+            info["scopes"] = scopes_intercambio
+        graphql_ok = True
     except (ErrorShopify, KeyError, TypeError) as exc:
         log.warning({"evento": "info_tienda_fallo", "tienda": tienda, "error": str(exc)})
-    ctx.repo.guardar_instalacion(tienda, client_id, datos["access_token"], info)
+
+    ctx.secretos.guardar_token_shopify(
+        tienda,
+        client_id,
+        access_token,
+        refresh_token=refresh_token,
+        expires_at=expires_at,
+        refresh_token_expires_at=refresh_expires_at,
+    )
+    ctx.repo.guardar_instalacion(tienda, client_id, info)
+    _registrar_prueba_sesion_staging(
+        tienda,
+        client_id,
+        graphql_ok=graphql_ok,
+        moneda=str(info.get("moneda") or "").upper(),
+        scopes=list(info.get("scopes") or []),
+    )
     return ctx.repo.tienda(tienda)
 
 
-def autenticar(ctx, evento: dict) -> dict:
+def autenticar(ctx, evento: dict) -> tuple[dict, SesionShopify]:
     auth = encabezados(evento).get("authorization", "")
     if not auth.lower().startswith("bearer "):
         raise TokenInvalido("falta el token de sesión")
     token = auth[7:].strip()
-    client_id, tienda = verificar_token_sesion(token, ctx.secretos.apps_shopify())
-    registro = ctx.repo.tienda(tienda)
-    if not registro or not registro.get("access_token") or registro.get("client_id") != client_id:
-        registro = _instalar(ctx, tienda, client_id, token)
-    return registro
+    sesion = verificar_sesion_detallada(token, ctx.secretos.apps_shopify())
+
+    if ctx.cfg.tiendas_autorizadas and sesion.tienda not in ctx.cfg.tiendas_autorizadas:
+        raise d.ErrorPolitica(
+            f"La tienda {sesion.tienda} no está autorizada en este entorno.",
+            codigo="tienda_no_autorizada",
+            status=403,
+        )
+
+    registro = ctx.repo.tienda(sesion.tienda)
+    tok_sec = ctx.secretos.token_shopify(sesion.tienda)
+    tiene_token = bool(
+        tok_sec
+        and tok_sec.get("access_token")
+        and tok_sec.get("client_id") == sesion.client_id
+        and not token_requiere_renovacion(tok_sec)
+    )
+    activa = bool(registro and registro.get("instalacion_activa", True) and registro.get("client_id") == sesion.client_id)
+    if not registro or not activa or not tiene_token:
+        registro = _instalar(ctx, sesion.tienda, sesion.client_id, token)
+    return registro, sesion
+
+
+def _csp_frame_ancestors(ctx, evento: dict) -> str:
+    shop = query_params(evento).get("shop", "").strip().lower()
+    if shop and DOMINIO_TIENDA.match(shop):
+        if not ctx.cfg.tiendas_autorizadas or shop in ctx.cfg.tiendas_autorizadas:
+            return f"frame-ancestors https://admin.shopify.com https://{shop};"
+    if ctx.cfg.tiendas_autorizadas:
+        autorizadas = " ".join(f"https://{t}" for t in ctx.cfg.tiendas_autorizadas if DOMINIO_TIENDA.match(t))
+        if autorizadas:
+            return f"frame-ancestors https://admin.shopify.com {autorizadas};"
+    return "frame-ancestors https://admin.shopify.com https://*.myshopify.com;"
 
 
 def _vista_tienda(t: dict) -> dict:
-    return {k: t.get(k) for k in ("tienda", "nombre", "url_publica", "moneda", "logo_url", "color",
-                                  "pey_conectada", "adeudo")}
+    return {
+        k: t.get(k)
+        for k in ("tienda", "nombre", "url_publica", "moneda", "scopes", "logo_url", "color",
+                  "pey_conectada", "adeudo", "instalacion_activa")
+    }
 
 
 def _vista_lote(lote: dict) -> dict:
-    return {k: lote.get(k) for k in ("lote_id", "modo", "estado", "n", "total", "tarifa", "monto_cobro",
-                                     "metodo", "creado", "num_ref", "alerta", "demo", "comprador")}
+    return {
+        k: lote.get(k)
+        for k in (
+            "lote_id", "modo", "estado", "n", "total", "tarifa", "tarifa_por_tarjeta",
+            "monto_cobro", "metodo", "creado", "pagado", "emitido_en", "emision_ms",
+            "num_ref", "alerta", "comprador", "trabajo_pendiente", "entorno",
+        )
+    }
+
+
+def _manejar_desinstalacion(ctx, evento: dict) -> dict:
+    cuerpo = cuerpo_bytes(evento)
+    h = encabezados(evento)
+    firma = h.get("x-shopify-hmac-sha256", "")
+    tienda_hdr = (h.get("x-shopify-shop-domain") or "").strip().lower()
+    apps = ctx.secretos.apps_shopify()
+    valida = any(verificar_webhook_shopify(sec, firma, cuerpo) for sec in apps.values())
+    if not valida:
+        return json_resp(401, {"error": "firma de Shopify inválida"})
+    datos = cuerpo_json(evento)
+    tienda = (tienda_hdr or str(datos.get("myshopify_domain") or "")).strip().lower()
+    if DOMINIO_TIENDA.match(tienda):
+        ctx.secretos.invalidar_token_shopify(tienda)
+        ctx.repo.marcar_desinstalada(tienda)
+        log.info({"evento": "app_desinstalada", "tienda": tienda})
+    return json_resp(200, {"resultado": "desinstalacion_registrada"})
+
+
+def _manejar_demo_publica(ctx, evento: dict, metodo: str, ruta: str) -> dict:
+    """Ejecuta la demo interactiva pública aislada en `entorno=simulacion` (DynamoDB por sesión)."""
+    from urllib.parse import urlencode
+
+    from ..servidor_local import SesionDemo, crear_app_wsgi_o_handler
+    from . import comun as h_comun
+
+    tabla = ctx.repo.t
+
+    def cargar(sid: str) -> SesionDemo | None:
+        item = tabla.get_item(Key={"PK": f"DEMO_SESION#{sid}", "SK": "ESTADO"}).get("Item")
+        if not item or not item.get("payload"):
+            return None
+        try:
+            return SesionDemo.desde_estado(json.loads(item["payload"]))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def guardar(sesion: SesionDemo) -> None:
+        tabla.put_item(Item={
+            "PK": f"DEMO_SESION#{sesion.sid}",
+            "SK": "ESTADO",
+            "actualizado": ahora_iso(),
+            "payload": json.dumps(sesion.exportar_estado(), ensure_ascii=False),
+        })
+
+    h = encabezados(evento)
+    if not h.get("cookie") and evento.get("cookies"):
+        h["cookie"] = "; ".join(str(c) for c in evento["cookies"])
+    if not h.get("host"):
+        dom = (evento.get("requestContext") or {}).get("domainName") or ""
+        if dom:
+            h["host"] = dom
+    h.setdefault("x-forwarded-proto", "https")
+
+    qs = query_params(evento)
+    raw_target = f"{ruta}?{urlencode(qs)}" if qs else ruta
+    despachar = crear_app_wsgi_o_handler(
+        "demo",
+        cargar_sesion=cargar,
+        guardar_sesion=guardar,
+        cookie_secure=h.get("x-forwarded-proto", "https") == "https",
+    )
+    prev_ctx = ctx
+    try:
+        status, out_hdrs, body_bytes = despachar(metodo, raw_target, h, cuerpo_bytes(evento))
+    finally:
+        h_comun.fijar_contexto(prev_ctx)
+
+    headers_limpios = dict(out_hdrs)
+    cookies_out = []
+    set_cookie = headers_limpios.pop("Set-Cookie", None)
+    if set_cookie:
+        cookies_out.append(set_cookie)
+    resp = {
+        "statusCode": status,
+        "headers": headers_limpios,
+        "body": body_bytes.decode("utf-8", errors="replace"),
+    }
+    if cookies_out:
+        resp["cookies"] = cookies_out
+    return resp
 
 
 def handler(evento, _contexto=None):
     ctx = contexto()
     metodo = evento.get("requestContext", {}).get("http", {}).get("method", "GET")
     ruta = evento.get("rawPath", "/")
+    demo_activo = ctx.cfg.entorno == "simulacion" and os.environ.get("DEMO_HABILITADO", "0").strip() == "1"
+
+    if demo_activo and (ruta == "/" or ruta == "/demo" or ruta.startswith("/demo/")):
+        return _manejar_demo_publica(ctx, evento, metodo, ruta)
+
+    if metodo == "GET" and ruta == "/api/salud":
+        return json_resp(200, {
+            "ok": True,
+            "entorno": ctx.cfg.entorno,
+            "operacion_real_habilitada": ctx.cfg.operacion_real_habilitada,
+            "cobro_real_habilitado": ctx.cfg.cobro_real_habilitado,
+            "emision_real_habilitada": ctx.cfg.emision_real_habilitada,
+            "staging_solo_lectura": ctx.cfg.staging_solo_lectura,
+            "apagado_emergencia": ctx.cfg.apagado_emergencia,
+            "demo_habilitado": demo_activo,
+            "tiendas_autorizadas": list(ctx.cfg.tiendas_autorizadas),
+        })
+
+    if metodo == "GET" and ruta.startswith("/assets/"):
+        archivo = ruta.split("/assets/", 1)[1]
+        asset = _leer_asset(archivo)
+        if not asset:
+            return html_resp(404, "Recurso no encontrado")
+        mime, contenido = asset
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": mime, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+            "body": contenido,
+        }
+
+    if metodo == "POST" and ruta == "/webhooks/shopify/uninstalled":
+        return _manejar_desinstalacion(ctx, evento)
 
     if metodo == "GET" and ruta.startswith("/app/"):
         client_id = ruta.split("/")[2]
         if client_id not in ctx.secretos.apps_shopify():
             return html_resp(404, "App desconocida")
-        pagina = PANEL.replace("__API_KEY__", html.escape(client_id, quote=True))
+        pagina = _leer_panel_html().replace("__API_KEY__", html.escape(client_id, quote=True))
         return html_resp(200, pagina, {
-            "Content-Security-Policy": "frame-ancestors https://admin.shopify.com https://*.myshopify.com;"})
+            "Content-Security-Policy": _csp_frame_ancestors(ctx, evento),
+            "X-Robots-Tag": "noindex, nofollow",
+        })
 
     try:
-        tienda = autenticar(ctx, evento)
+        tienda, sesion = autenticar(ctx, evento)
     except TokenInvalido as exc:
         return json_resp(401, {"error": str(exc)})
+    except d.ErrorPolitica as exc:
+        return json_resp(exc.status, {"error": str(exc), "codigo": exc.codigo})
+    except ErrorShopifyAuth as exc:
+        log.warning({"evento": "shopify_auth_fallo", "error": str(exc)})
+        return json_resp(401, {"error": "Sesión de Shopify vencida o revocada. Vuelve a abrir la app."})
     except ErrorShopify as exc:
         log.error({"evento": "instalacion_fallo", "error": str(exc)})
         return json_resp(502, {"error": "No se pudo conectar con Shopify"})
 
     datos = cuerpo_json(evento)
     try:
-        return _ruta_api(ctx, evento, metodo, ruta, tienda, datos)
+        return _ruta_api(ctx, evento, metodo, ruta, tienda, sesion, datos)
     except d.ErrorValidacion as exc:
         return json_resp(400, {"error": str(exc)})
+    except d.ErrorConflicto as exc:
+        return json_resp(409, {"error": str(exc), "codigo": "conflicto_idempotencia"})
+    except d.ErrorPolitica as exc:
+        return json_resp(exc.status, {"error": str(exc), "codigo": exc.codigo})
     except Exception as exc:  # noqa: BLE001
         log.exception({"evento": "error_api", "ruta": ruta})
         nombre = type(exc).__name__
-        if nombre == "ErrorPey":
+        if nombre in ("ErrorPey", "ErrorPeyIncierto"):
             return json_resp(502, {"error": "pey no aceptó el cobro. Intenta de nuevo."})
         return json_resp(500, {"error": "Algo falló. Intenta de nuevo."})
 
 
-def _ruta_api(ctx, evento, metodo, ruta, tienda, datos):
+def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
     nombre_tienda = tienda["tienda"]
     if metodo == "GET" and ruta == "/api/estado":
-        return json_resp(200, {"tienda": _vista_tienda(tienda), "demo": ctx.cfg.demo_cent_mode,
-                               "tarifa_por_tarjeta": ctx.cfg.tarifa_centavos, "max_tarjetas": ctx.cfg.max_tarjetas,
-                               "emisor": ctx.cfg.emisor})
+        acum = ctx.repo.tope_acumulado(nombre_tienda)
+        return json_resp(200, {
+            "tienda": _vista_tienda(tienda),
+            "entorno": ctx.cfg.entorno,
+            "staging_solo_lectura": ctx.cfg.staging_solo_lectura,
+            "operacion_real_habilitada": ctx.cfg.operacion_real_habilitada,
+            "apagado_emergencia": ctx.cfg.apagado_emergencia,
+            "tarifa_por_tarjeta": ctx.cfg.tarifa_centavos,
+            "max_tarjetas": ctx.cfg.max_tarjetas,
+            "topes": {
+                "tarjeta": ctx.cfg.tope_tarjeta_centavos,
+                "lote": ctx.cfg.tope_lote_centavos,
+                "acumulado": ctx.cfg.tope_acumulado_centavos,
+                "usado": acum,
+                "disponible": max(0, ctx.cfg.tope_acumulado_centavos - acum),
+            },
+            "modo_vender_habilitado": ctx.cfg.modo_vender_habilitado,
+            "qr_habilitado": ctx.cfg.qr_habilitado,
+            "emisor": ctx.cfg.emisor,
+        })
 
     if metodo == "POST" and ruta == "/api/vista-previa":
-        return json_resp(200, s.preparar(ctx, datos))
+        res = s.preparar(ctx, datos, tienda=tienda)
+        _registrar_prueba_sesion_staging(nombre_tienda, sesion.client_id, vista_previa_ok=True)
+        return json_resp(200, res)
 
     if metodo == "POST" and ruta == "/api/lotes":
-        r = s.crear_lote(ctx, tienda, datos)
-        return json_resp(201, {"lote": _vista_lote(r["lote"]), "resumen": r["resumen"], "cobro": r["cobro"]})
+        idem_key = encabezados(evento).get("idempotency-key") or datos.get("idempotency_key")
+        r = s.crear_lote(ctx, tienda, datos, idempotency_key=idem_key, operador_sub=sesion.operador_sub)
+        return json_resp(
+            200 if r.get("idempotente") else 201,
+            {"lote": _vista_lote(r["lote"]), "resumen": r["resumen"], "cobro": r["cobro"],
+             "idempotente": bool(r.get("idempotente"))},
+        )
 
     if metodo == "GET" and ruta == "/api/lotes":
         return json_resp(200, {"lotes": [_vista_lote(l) for l in ctx.repo.lotes_de_tienda(nombre_tienda)]})
 
-    m = re.fullmatch(r"/api/lotes/([a-z0-9]+)(/csv|/reintentar)?", ruta)
+    # Acciones por tarjeta: revocar enlace o marcar WhatsApp enviado manualmente
+    m_tar = re.fullmatch(r"/api/lotes/([a-z0-9]+)/tarjetas/(\d+)/(revocar|enviado)", ruta)
+    if m_tar and metodo == "POST":
+        lote_id, indice, accion_t = m_tar.group(1), int(m_tar.group(2)), m_tar.group(3)
+        if accion_t == "revocar":
+            return json_resp(200, s.revocar_enlace(ctx, nombre_tienda, lote_id, indice))
+        return json_resp(200, s.marcar_enviado_whatsapp(ctx, nombre_tienda, lote_id, indice))
+
+    m = re.fullmatch(r"/api/lotes/([a-z0-9]+)(/csv|/reintentar|/conciliar)?", ruta)
     if m:
         lote_id, accion = m.group(1), m.group(2)
         lote, tarjetas = ctx.repo.lote(lote_id)
@@ -114,33 +410,63 @@ def _ruta_api(ctx, evento, metodo, ruta, tienda, datos):
             return json_resp(404, {"error": "No existe ese lote"})
         if metodo == "POST" and accion == "/reintentar":
             return json_resp(202, {"estado": s.reintentar(ctx, nombre_tienda, lote_id)})
-        entregas = entregas_del_lote(ctx.secretos.llave_codigos(), lote, tarjetas, tienda, base_url(evento, ctx.cfg))
+        if metodo == "POST" and accion == "/conciliar":
+            return json_resp(200, s.conciliar_lote(ctx, nombre_tienda, lote_id))
+        entregas = entregas_del_lote(
+            ctx.secretos.llave_codigos(),
+            lote,
+            tarjetas,
+            tienda,
+            base_url(evento, ctx.cfg),
+            incluir_codigo_en_claro=False,
+        )
         if metodo == "GET" and accion == "/csv":
-            return {"statusCode": 200, "headers": {
-                "Content-Type": "text/csv; charset=utf-8",
-                "Content-Disposition": f'attachment; filename="tarjetitas-{lote_id}.csv"'},
-                "body": csv_del_lote(lote, tarjetas, entregas)}
+            entregas_csv = entregas
+            if ctx.cfg.exportar_codigos_csv:
+                entregas_csv = entregas_del_lote(
+                    ctx.secretos.llave_codigos(), lote, tarjetas, tienda, base_url(evento, ctx.cfg),
+                    incluir_codigo_en_claro=True,
+                )
+            return {
+                "statusCode": 200,
+                "headers": {
+                    "Content-Type": "text/csv; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "Referrer-Policy": "no-referrer",
+                    "Content-Disposition": f'attachment; filename="tarjetitas-{lote_id}.csv"',
+                },
+                "body": csv_del_lote(lote, tarjetas, entregas_csv, incluir_codigos=ctx.cfg.exportar_codigos_csv),
+            }
         if metodo == "GET" and accion is None:
             por_indice = {e["indice"]: e for e in entregas}
             vista = []
             for t in tarjetas:
-                fila = {k: t.get(k) for k in ("indice", "monto", "estado", "ultimos", "nombre", "whatsapp",
-                                              "correo", "error")}
+                fila = {
+                    k: t.get(k)
+                    for k in ("indice", "monto", "estado", "ultimos", "nombre", "whatsapp", "correo",
+                              "error", "intentos", "recuperada", "enlace_revocado", "revelada_en",
+                              "whatsapp_enviado_en")
+                }
                 fila["entrega"] = por_indice.get(t["indice"])
                 vista.append(fila)
             return json_resp(200, {"lote": _vista_lote(lote), "tarjetas": vista})
 
     if metodo == "POST" and ruta == "/api/marca":
+        if ctx.cfg.staging_solo_lectura:
+            raise d.ErrorPolitica("Staging en modo solo lectura.", codigo="staging_solo_lectura", status=403)
         logo = str(datos.get("logo_url") or "")
-        color = str(datos.get("color") or "#E4572E")
+        color = str(datos.get("color") or "#C84B31")
         if logo and not logo.startswith("https://"):
             raise d.ErrorValidacion("El logo debe ser una liga https://")
         if not COLOR.match(color):
-            raise d.ErrorValidacion("El color debe verse como #E4572E")
+            raise d.ErrorValidacion("El color debe verse como #C84B31")
         ctx.repo.guardar_marca(nombre_tienda, logo, color, (datos.get("nombre") or "").strip()[:60] or None)
         return json_resp(200, {"tienda": _vista_tienda(ctx.repo.tienda(nombre_tienda))})
 
     if metodo == "POST" and ruta == "/api/pey":
+        if not ctx.cfg.modo_vender_habilitado:
+            raise d.ErrorPolitica("El modo 'vender' y la cuenta pey por tienda están deshabilitados en esta versión.",
+                                  codigo="modo_vender_deshabilitado", status=403)
         llave = str(datos.get("api_key") or "").strip()
         secreto_wh = str(datos.get("webhook_secret") or "").strip()
         cuenta = str(datos.get("bank_account_id") or "").strip()

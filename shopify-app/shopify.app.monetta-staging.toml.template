@@ -1,0 +1,27 @@
+# Plantilla exclusiva de Monetta Staging (monetta-staging.myshopify.com).
+# scripts/monetta_connector.py genera shopify-app/shopify.app.monetta-staging.toml (ignorado por git)
+# con el client_id real de la app de desarrollo dedicada y la URL HTTPS vigente.
+# Nunca apuntar esta plantilla ni el conector de staging a producción (monetta.mx).
+
+client_id = "{{CLIENT_ID}}"
+name = "{{APP_NAME}}"
+application_url = "{{BACKEND_URL}}/app/{{CLIENT_ID}}"
+embedded = true
+
+[access_scopes]
+# Alcance mínimo requerido para Tarjetitas. No incluye datos de clientes ni órdenes borrador.
+scopes = "write_gift_cards"
+
+[auth]
+redirect_urls = ["{{BACKEND_URL}}/app/{{CLIENT_ID}}"]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/uninstalled"]
+  uri = "{{BACKEND_URL}}/webhooks/shopify/uninstalled"
+
+[build]
+automatically_update_urls_on_dev = false
+include_config_on_deploy = true

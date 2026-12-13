@@ -1,12 +1,15 @@
 # Apps de Shopify de Tarjetitas
 
-Son dos apps custom con el mismo código: `shopify.app.monetta.toml` y `shopify.app.segunda.toml`.
-El panel no se compila: lo sirve la Lambda `app` en `/app/<client_id>`, con App Bridge y Polaris
-desde el CDN de Shopify. Por eso aquí solo vive la configuración.
+El panel embebido lo sirve la Lambda `app` en `/app/<client_id>` junto con sus assets en `/assets/` (`tema.css`, `textos.js`, `panel.js`). Aquí vive únicamente la configuración de Shopify CLI, separada estrictamente por entorno:
 
-1. En el Dev Dashboard crea una app por tienda y elige distribución custom con esa tienda.
-2. Copia el `client_id` y el secreto de cada una al secreto `tarjetitas/app` (ver el README principal).
-3. Cambia `CLIENT_ID_...` y `API_URL` en su archivo `.toml`.
-4. Sube la configuración: `shopify app deploy --config monetta` (y `--config segunda`).
-5. Instala desde la liga de instalación del Dev Dashboard. Al abrir la app, el backend hace token
-   exchange y guarda el token offline de la tienda; no hay pantalla de OAuth propia.
+## 1. Monetta Staging (`monetta-staging.myshopify.com`)
+
+- Plantilla versionada: `shopify.app.monetta-staging.toml.template`.
+- Archivo generado en tiempo de conexión: `shopify.app.monetta-staging.toml` (**ignorado por git**, nunca versionar `client_id` ni URLs temporales).
+- No edites marcadores manualmente: usa el conector automatizado descrito en **[../CONECTAR_MONETTA.md](../CONECTAR_MONETTA.md)** (`make monetta-plan`, `make monetta-test`, y `make monetta-connect` cuando Alexis lo ordene).
+
+## 2. Producción (`monetta.mx` — separado, requiere autorización expresa)
+
+- `shopify.app.monetta.toml` está reservado exclusivamente para un piloto productivo autorizado y nunca es modificado por el conector de staging.
+- Alcance mínimo: `write_gift_cards` (sin `read_customers` ni `write_draft_orders`) y webhook `app/uninstalled`.
+- Consulta [../docs/MONETTA.md](../docs/MONETTA.md) para requisitos de distribución custom (incluyendo lista de IPs permitidas de Shopify para tiendas fuera de la organización).

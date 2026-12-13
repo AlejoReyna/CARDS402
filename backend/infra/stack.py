@@ -1,4 +1,8 @@
-"""Stack de Tarjetitas: HTTP API + 4 Lambdas en Python 3.12 + DynamoDB de tabla única + Secrets Manager."""
+"""Stack de Tarjetitas: HTTP API + 4 Lambdas en Python 3.12 + DynamoDB de tabla única + Secrets Manager.
+
+Entornos separados (`simulacion`, `staging`, `produccion`) en recursos, llaves, datos y permisos.
+Por defecto NINGÚN entorno habilita cobro real ni emisión de valor real.
+"""
 from __future__ import annotations
 
 import json
@@ -15,57 +19,137 @@ from aws_cdk import aws_secretsmanager as sm
 from constructs import Construct
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
-PREFIJO_TIENDA = "tarjetitas/tienda/"
+ENTORNOS_VALIDOS = ("simulacion", "staging", "produccion")
 
 
 class TarjetitasStack(Stack):
     def __init__(self, scope: Construct, id_: str, **kwargs) -> None:
         super().__init__(scope, id_, **kwargs)
         ctx = self.node.try_get_context
-        demo = str(ctx("demo_cent_mode") or "1")
-        emisor_tipo = str(ctx("emisor") or "giftcard_api")
+
+        entorno_nombre = str(ctx("entorno") or "simulacion").strip().lower()
+        if entorno_nombre not in ENTORNOS_VALIDOS:
+            raise ValueError(f"entorno inválido: {entorno_nombre!r}; usa {ENTORNOS_VALIDOS}")
+
+        emisor_tipo = str(ctx("emisor") or "giftcard_api").strip()
+        plan_b = str(ctx("plan_b_habilitado") or "0").strip()
+        if emisor_tipo == "orden_borrador" and plan_b != "1":
+            raise ValueError("EMISOR=orden_borrador está bloqueado por defecto; exige plan_b_habilitado=1 explícito")
+
         tarifa = str(ctx("tarifa_centavos") or "1500")
         version = str(ctx("shopify_api_version") or "2026-10")
+        tope_tarjeta = str(ctx("tope_tarjeta_centavos") or "50000")
+        tope_lote = str(ctx("tope_lote_centavos") or "100000")
+        tope_acumulado = str(ctx("tope_acumulado_centavos") or "200000")
+
+        # Por defecto ningún entorno puede mover dinero ni emitir valor real.
+        operacion_real = str(ctx("operacion_real_habilitada") or "0")
+        cobro_real = str(ctx("cobro_real_habilitado") or "0")
+        emision_real = str(ctx("emision_real_habilitada") or "0")
+        piloto = str(ctx("piloto_habilitado") or "0")
+        piloto_vigencia = str(ctx("piloto_vigencia_hasta") or "")
+        apagado = str(ctx("apagado_emergencia") or "0")
+        staging_solo_lectura = str(ctx("staging_solo_lectura") or ("1" if entorno_nombre == "staging" else "0"))
+        tiendas_defecto = "monetta-staging.myshopify.com" if entorno_nombre == "staging" else ""
+        tiendas_autorizadas = str(ctx("tiendas_autorizadas") if ctx("tiendas_autorizadas") is not None else tiendas_defecto)
+        operadores_autorizados = str(ctx("operadores_autorizados") or "")
+        modo_vender = str(ctx("modo_vender_habilitado") or "0")
+        qr_habilitado = str(ctx("qr_habilitado") or "0")
+        demo_habilitado = "1" if entorno_nombre == "simulacion" else "0"
+
+        prefijo_tienda = f"tarjetitas/{entorno_nombre}/tienda/"
+        nombre_secreto_app = f"tarjetitas/{entorno_nombre}/app"
+        politica_retencion = RemovalPolicy.RETAIN if entorno_nombre == "produccion" else RemovalPolicy.DESTROY
 
         tabla = ddb.Table(
-            self, "Tabla", partition_key=ddb.Attribute(name="PK", type=ddb.AttributeType.STRING),
+            self,
+            "Tabla",
+            table_name=f"tarjetitas-{entorno_nombre}",
+            partition_key=ddb.Attribute(name="PK", type=ddb.AttributeType.STRING),
             sort_key=ddb.Attribute(name="SK", type=ddb.AttributeType.STRING),
             billing_mode=ddb.BillingMode.PAY_PER_REQUEST,
-            point_in_time_recovery_specification=ddb.PointInTimeRecoverySpecification(point_in_time_recovery_enabled=True),
-            removal_policy=RemovalPolicy.RETAIN,
+            point_in_time_recovery_specification=ddb.PointInTimeRecoverySpecification(
+                point_in_time_recovery_enabled=True
+            ),
+            removal_policy=politica_retencion,
         )
         tabla.add_global_secondary_index(
-            index_name="gsi1", partition_key=ddb.Attribute(name="gsi1pk", type=ddb.AttributeType.STRING),
+            index_name="gsi1",
+            partition_key=ddb.Attribute(name="gsi1pk", type=ddb.AttributeType.STRING),
             sort_key=ddb.Attribute(name="gsi1sk", type=ddb.AttributeType.STRING),
         )
 
         secreto = sm.Secret(
-            self, "SecretoApp", secret_name="tarjetitas/app",
-            description="Tarjetitas: apps de Shopify, pey de Tarjetitas, llave de códigos. Llenar a mano tras el deploy.",
+            self,
+            "SecretoApp",
+            secret_name=nombre_secreto_app,
+            description=f"Tarjetitas ({entorno_nombre}): apps Shopify, pey y llave de códigos. Separado por entorno.",
             generate_secret_string=sm.SecretStringGenerator(
                 secret_string_template=json.dumps({
-                    "apps": {}, "pey": {"api_key": "", "webhook_secret": "", "bank_account_id": ""},
-                    "variantes_plan_b": {}}),
-                generate_string_key="llave_codigos", exclude_punctuation=True, password_length=64),
-            removal_policy=RemovalPolicy.RETAIN,
+                    "apps": {},
+                    "pey": {"api_key": "", "webhook_secret": "", "bank_account_id": ""},
+                    "variantes_plan_b": {},
+                }),
+                generate_string_key="llave_codigos",
+                exclude_punctuation=True,
+                password_length=64,
+            ),
+            removal_policy=politica_retencion,
         )
-        arn_tiendas = self.format_arn(service="secretsmanager", resource="secret",
-                                      resource_name=PREFIJO_TIENDA + "*", arn_format=ArnFormat.COLON_RESOURCE_NAME)
+        arn_tiendas = self.format_arn(
+            service="secretsmanager",
+            resource="secret",
+            resource_name=prefijo_tienda + "*",
+            arn_format=ArnFormat.COLON_RESOURCE_NAME,
+        )
 
         codigo = lambda_.Code.from_asset(SRC, exclude=["**/__pycache__", "**/*.pyc"])
         entorno = {
-            "TABLE_NAME": tabla.table_name, "APP_SECRET_ID": secreto.secret_name,
-            "STORE_SECRET_PREFIX": PREFIJO_TIENDA, "DEMO_CENT_MODE": demo, "EMISOR": emisor_tipo,
-            "TARIFA_CENTAVOS": tarifa, "SHOPIFY_API_VERSION": version, "MONEDA": "MXN",
+            "ENTORNO": entorno_nombre,
+            "TABLE_NAME": tabla.table_name,
+            "APP_SECRET_ID": secreto.secret_name,
+            "STORE_SECRET_PREFIX": prefijo_tienda,
+            "EMISOR": emisor_tipo,
+            "PLAN_B_HABILITADO": plan_b,
+            "TARIFA_CENTAVOS": tarifa,
+            "TOPE_TARJETA_CENTAVOS": tope_tarjeta,
+            "TOPE_LOTE_CENTAVOS": tope_lote,
+            "TOPE_ACUMULADO_CENTAVOS": tope_acumulado,
+            "SHOPIFY_API_VERSION": version,
+            "MONEDA": "MXN",
+            "OPERACION_REAL_HABILITADA": operacion_real,
+            "COBRO_REAL_HABILITADO": cobro_real,
+            "EMISION_REAL_HABILITADA": emision_real,
+            "STAGING_SOLO_LECTURA": staging_solo_lectura,
+            "PILOTO_HABILITADO": piloto,
+            "PILOTO_VIGENCIA_HASTA": piloto_vigencia,
+            "APAGADO_EMERGENCIA": apagado,
+            "TIENDAS_AUTORIZADAS": tiendas_autorizadas,
+            "OPERADORES_AUTORIZADOS": operadores_autorizados,
+            "MODO_VENDER_HABILITADO": modo_vender,
+            "QR_HABILITADO": qr_habilitado,
+            "DEMO_HABILITADO": demo_habilitado,
+            "EXPORTAR_CODIGOS_CSV": "0",
+            "VIGENCIA_ENLACE_DIAS": "30",
         }
 
         def funcion(nombre: str, handler: str, timeout: int, memoria: int = 256) -> lambda_.Function:
             f = lambda_.Function(
-                self, nombre, runtime=lambda_.Runtime.PYTHON_3_12, architecture=lambda_.Architecture.ARM_64,
-                handler=handler, code=codigo, timeout=Duration.seconds(timeout), memory_size=memoria,
+                self,
+                nombre,
+                runtime=lambda_.Runtime.PYTHON_3_12,
+                architecture=lambda_.Architecture.ARM_64,
+                handler=handler,
+                code=codigo,
+                timeout=Duration.seconds(timeout),
+                memory_size=memoria,
                 environment=dict(entorno),
-                log_group=logs.LogGroup(self, f"Logs{nombre}", retention=logs.RetentionDays.TWO_WEEKS,
-                                        removal_policy=RemovalPolicy.DESTROY),
+                log_group=logs.LogGroup(
+                    self,
+                    f"Logs{nombre}",
+                    retention=logs.RetentionDays.TWO_WEEKS,
+                    removal_policy=RemovalPolicy.DESTROY,
+                ),
             )
             secreto.grant_read(f)
             return f
@@ -78,27 +162,63 @@ class TarjetitasStack(Stack):
         tabla.grant_read_write_data(emisor)
         tabla.grant_read_write_data(app)
         tabla.grant_read_write_data(webhook)
-        tabla.grant_read_data(pagina)
+        tabla.grant_read_write_data(pagina)
+
         for f in (app, webhook):
             f.add_environment("EMISOR_FUNCTION_NAME", emisor.function_name)
             emisor.grant_invoke(f)
+
+        # Lectura de tokens offline de Shopify y secretos por tienda aislados por entorno
+        for f in (app, webhook, emisor):
             f.add_to_role_policy(iam.PolicyStatement(actions=["secretsmanager:GetSecretValue"], resources=[arn_tiendas]))
-        app.add_to_role_policy(iam.PolicyStatement(
-            actions=["secretsmanager:CreateSecret", "secretsmanager:PutSecretValue"], resources=[arn_tiendas]))
+        for f in (app, emisor):
+            f.add_to_role_policy(iam.PolicyStatement(
+                actions=["secretsmanager:CreateSecret", "secretsmanager:PutSecretValue"],
+                resources=[arn_tiendas],
+            ))
 
-        api = apigw.HttpApi(self, "Api", api_name="tarjetitas",
-                            description="Tarjetitas: panel embebido, API del panel, webhooks de pey y tarjetas")
+        api = apigw.HttpApi(
+            self,
+            "Api",
+            api_name=f"tarjetitas-{entorno_nombre}",
+            description=f"Tarjetitas ({entorno_nombre}): panel embebido, API, webhooks de pey y tarjeta revocable",
+        )
         rutas = [
-            ("GET", "/app/{client_id}", app), ("GET", "/api/{proxy+}", app), ("POST", "/api/{proxy+}", app),
-            ("POST", "/webhooks/pey/{cuenta}", webhook), ("GET", "/t/{token}", pagina),
+            ("GET", "/app/{client_id}", app),
+            ("GET", "/assets/{proxy+}", app),
+            ("GET", "/api/{proxy+}", app),
+            ("POST", "/api/{proxy+}", app),
+            ("POST", "/webhooks/shopify/uninstalled", app),
+            ("POST", "/webhooks/pey/{cuenta}", webhook),
+            ("GET", "/t/{token}", pagina),
+            ("POST", "/t/{token}/revelar", pagina),
         ]
-        for metodo, ruta, f in rutas:
-            api.add_routes(path=ruta, methods=[apigw.HttpMethod[metodo]],
-                           integration=integ.HttpLambdaIntegration(f"Int{f.node.id}{metodo}{len(ruta)}", f))
+        if demo_habilitado == "1":
+            rutas.extend([
+                ("GET", "/", app),
+                ("GET", "/demo", app),
+                ("GET", "/demo/{proxy+}", app),
+                ("POST", "/demo/{proxy+}", app),
+            ])
+        for idx, (metodo, ruta, f) in enumerate(rutas):
+            api.add_routes(
+                path=ruta,
+                methods=[apigw.HttpMethod[metodo]],
+                integration=integ.HttpLambdaIntegration(f"Int{f.node.id}{metodo}{idx}", f),
+            )
 
+        CfnOutput(self, "Entorno", value=entorno_nombre)
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)
-        CfnOutput(self, "AppUrl", value=api.api_endpoint + "/app/<client_id>",
-                  description="application_url de cada app de Shopify, con su client_id")
+        CfnOutput(
+            self,
+            "AppUrl",
+            value=api.api_endpoint + "/app/<client_id>",
+            description="application_url de la app de Shopify para este entorno",
+        )
         CfnOutput(self, "WebhookTarjetitas", value=api.api_endpoint + "/webhooks/pey/tarjetitas")
+        CfnOutput(self, "WebhookShopifyUninstalled", value=api.api_endpoint + "/webhooks/shopify/uninstalled")
         CfnOutput(self, "NombreSecretoApp", value=secreto.secret_name)
         CfnOutput(self, "NombreTabla", value=tabla.table_name)
+        if demo_habilitado == "1":
+            CfnOutput(self, "DemoUrl", value=api.api_endpoint + "/demo",
+                      description="Demo interactiva pública para el jurado (sin invitación ni dinero real)")
