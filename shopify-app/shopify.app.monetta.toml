@@ -1,20 +1,25 @@
-# App custom de Tarjetitas para monetta-staging.myshopify.com (desarrollo) y después monetta.mx.
-# Mismo código y mismo backend para las dos apps; solo cambian client_id y las URLs.
-# Reemplaza CLIENT_ID_MONETTA por el client_id del Dev Dashboard y API_URL por la salida ApiUrl de cdk deploy.
-client_id = "CLIENT_ID_MONETTA"
+# SOLO PRODUCCIÓN (monetta.mx) — Requiere autorización expresa del dueño de Monetta y piloto habilitado.
+# Para staging (monetta-staging.myshopify.com) usa exclusivamente `make monetta-connect` y
+# shopify.app.monetta-staging.toml.template (ver CONECTAR_MONETTA.md).
+# Nunca mezcles client_id ni URLs de staging con producción.
+client_id = "CLIENT_ID_MONETTA_PROD"
 name = "Tarjetitas para Monetta"
-application_url = "https://API_URL/app/CLIENT_ID_MONETTA"
+application_url = "https://API_URL_PROD/app/CLIENT_ID_MONETTA_PROD"
 embedded = true
 
 [access_scopes]
-# write_gift_cards incluye la lectura. Para el plan B (EMISOR=orden_borrador) agrega write_draft_orders.
+# Alcance mínimo verificado: write_gift_cards incluye lectura. Sin write_draft_orders ni read_customers.
 scopes = "write_gift_cards"
 
 [auth]
-redirect_urls = ["https://API_URL/app/CLIENT_ID_MONETTA"]
+redirect_urls = ["https://API_URL_PROD/app/CLIENT_ID_MONETTA_PROD"]
 
 [webhooks]
 api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/uninstalled"]
+  uri = "https://API_URL_PROD/webhooks/shopify/uninstalled"
 
 [build]
 automatically_update_urls_on_dev = false

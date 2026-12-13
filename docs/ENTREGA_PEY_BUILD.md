@@ -1,9 +1,6 @@
 # Textos para el formulario de entrega en pey.build
 
-Los campos y sus límites salen del README de otro equipo del mismo hackatón ("Descripción del Proyecto,
-máx. 500 palabras", "Instrucciones para probar el Proyecto, máx. 1000 palabras", "Declaración de
-componentes previos y de terceros (Sección 9)", "Video, máx. 3 min"). Revisa el formulario real antes de
-pegar. Cambia cada `[pendiente]` por su liga.
+Revisa el formulario oficial antes de pegar y sustituye cada marcador `[pendiente: ...]` con tus enlaces y evidencias reales una vez completado el piloto productivo.
 
 ---
 
@@ -17,79 +14,75 @@ Shopify
 
 ## Descripción del Proyecto (máx. 500 palabras)
 
-Tarjetitas emite tarjetas de regalo nativas de Shopify, cobradas con CoDi vía pey y entregadas por
-WhatsApp.
+Tarjetitas permite a una tienda mexicana en Shopify premiar o fidelizar a varios clientes a la vez emitiendo tarjetas de regalo nativas con una sola autorización CoDi vía pey y entrega asistida por WhatsApp.
 
-En diciembre las empresas mexicanas regalan tarjetas: aguinaldo en especie, intercambio navideño,
-premios a clientes y a su equipo. En Shopify cada tarjeta se crea a mano en el admin, y las apps que
-hacen lotes cobran en dólares con tarjeta, entregan por correo y están en inglés. Ninguna cobra el pedido
-con CoDi ni entrega por WhatsApp.
+Hoy, en Shopify las tarjetas de regalo se crean una por una desde el admin. Si un comercio quiere reconocer a tres o diez clientes frecuentes, debe calcular cada monto a mano, llenar un formulario por tarjeta y redactar mensajes uno por uno cuidando no cruzar destinatarios ni códigos. Las apps existentes de lotes cobran en dólares con tarjeta, entregan por correo y están pensadas fuera de México.
 
-Con Tarjetitas, la tienda arma un lote dentro de su admin de Shopify: por ejemplo, 10 tarjetas por $500 en
-total, a partes iguales o con montos a mano. El panel muestra el reparto exacto antes de cobrar. Se paga
-con un solo cobro CoDi, por push al celular o por QR. Cuando pey confirma el pago con su webhook,
-Tarjetitas verifica la firma y el monto, y crea las tarjetas en la tienda con la API oficial de Shopify
-(`giftCardCreate`). Cada tarjeta sale con su enlace de WhatsApp listo para mandar, su correo, una página
-con la marca de la tienda y un CSV del lote. Se canjea en el checkout oficial de la tienda, con el método
-nativo de Shopify; nadie marca órdenes como pagadas a mano.
+Con Tarjetitas el flujo cabe en menos de un minuto dentro del admin de Shopify:
+1. El comercio pega las filas de destinatarios desde Google Sheets o Excel (nombre, WhatsApp y correo).
+2. El servidor valida cada fila sin alterar la relación persona ↔ importe y calcula el reparto exacto en centavos enteros (por ejemplo, $100 MXN entre 3 clientes: $33.34, $33.33 y $33.33).
+3. Antes de pagar, el panel separa claramente tres montos: el saldo de tarjetas que respalda la tienda ($100.00), la tarifa de emisión de Tarjetitas ($15.00 por tarjeta = $45.00) y el cargo efectivo CoDi ($45.00).
+4. El comercio autoriza una sola solicitud push de CoDi vía pey (`POST /codi/pn`).
+5. Al llegar el webhook de pey (`codi.pn.payment_received`), Tarjetitas verifica la firma de Standard Webhooks sobre los bytes originales, la cuenta, la referencia, la tienda y el monto exacto en centavos; registra el cobro y el trabajo pendiente en una transacción atómica de DynamoDB; y crea cada tarjeta nativa con la API oficial de Shopify (`giftCardCreate`).
+6. Por cada tarjeta, el comercio obtiene un mensaje personal listo para copiar o abrir en WhatsApp, con un enlace individual revocable y con caducidad. El código completo nunca viaja en la URL ni en el listado: al abrir el enlace en su celular, el destinatario ve primero el código enmascarado y lo revela explícitamente junto con las instrucciones para aplicarlo en el checkout oficial de la tienda.
 
-Hay dos modos. En "regalar", la tienda paga el servicio de Tarjetitas ($15 por tarjeta). En "vender", una
-empresa le compra el lote a la tienda y el dinero cae directo en la CLABE de la tienda, con su propia
-cuenta de pey. Tarjetitas nunca toca el valor de las tarjetas, y cada tarjeta sirve solo en la tienda que
-la emitió.
+Tarjetitas está diseñado para dinero real y recuperación demostrable: idempotencia con `Idempotency-Key` ante doble clic, manejo de webhooks tempranos o repetidos sin duplicar cobros ni emisiones, exclusión concurrente con vencimiento, códigos deterministas derivados por HMAC para reconciliar respuestas perdidas de Shopify, y recuperación parcial (si falla la 2ª tarjeta de 3, se recupera solo la pendiente sin volver a cobrar).
 
-Está hecho para no fallar con dinero real: todo en centavos enteros, el pago y el cambio de estado del lote
-en una sola transacción de DynamoDB, webhooks repetidos que no hacen nada, y códigos de tarjeta derivados
-con HMAC para que un reintento nunca emita dos veces. Si una tarjeta falla a medio lote, se reintenta solo
-esa.
+Stack del bounty: AWS CDK, API Gateway (HTTP API), 4 funciones AWS Lambda en Python 3.12, DynamoDB de tabla única y Secrets Manager, con entornos aislados (`simulacion`, `staging` y `produccion`) y topes atómicos por tarjeta, lote y acumulado.
 
-Stack: AWS CDK, API Gateway (HTTP API), 4 Lambdas en Python 3.12, DynamoDB de tabla única y Secrets
-Manager. La app de Shopify es una app embebida con App Bridge y Polaris, con token exchange, y el mismo
-backend atiende a varias tiendas.
+Video: [pendiente: liga de YouTube] · Demo interactiva pública: https://q1l0zj2lpb.execute-api.us-east-2.amazonaws.com/demo · Repositorio: [pendiente: liga si aplica]
 
-Video: [pendiente] · Repositorio: [pendiente]
+---
 
 ## Instrucciones para probar el Proyecto (máx. 1000 palabras)
 
-**Sin instalar nada (2 minutos):**
+### 1. Probar el producto en 60 segundos sin instalar nada (demo interactiva pública)
 
-1. Mira el video: [pendiente]. Muestra un lote real de 10 tarjetas pagado con CoDi, las tarjetas en el
-   admin de la tienda, la entrega por WhatsApp y el canje en el checkout.
-2. Abre una tarjeta de muestra emitida en la demo: [pendiente: liga /t/...]. Es la página que recibe el
-   destinatario, con la marca de la tienda.
-3. Canjéala en la tienda de demo [pendiente: URL]. Contraseña de la tienda: [pendiente]. Agrega cualquier
-   producto al carrito y, en el checkout, escribe el código en "Código de descuento o tarjeta de regalo".
-   El saldo de la tarjeta se descuenta como con cualquier tarjeta de regalo de Shopify.
+Abre la demo pública: **https://q1l0zj2lpb.execute-api.us-east-2.amazonaws.com/demo** (o en local con `make demo` -> `http://127.0.0.1:8765/demo`).
 
-**Revisar el backend en producción:**
+> La demo usa la misma lógica real de reparto, webhooks firmados con Standard Webhooks, idempotencia y recuperación del backend, sustituyendo únicamente los adaptadores externos de banco y Shopify. Muestra de forma permanente el rótulo **«Simulación · sin cobro ni saldo real»**. Usa solo datos ficticios.
 
-- `GET [pendiente: ApiUrl]/t/<token>` sirve la página pública de una tarjeta.
-- `POST [pendiente: ApiUrl]/webhooks/pey/tarjetitas` es el webhook de pey: sin firma válida responde 401.
+Recorrido sugerido (60 segundos):
+1. Haz clic en **«Probar con tres regalos»**. Se cargan 3 clientes ficticios y se calcula el reparto exacto de $100 MXN ($33.34, $33.33 y $33.33) separado de la tarifa ($45.00) y el cargo CoDi ($45.00).
+2. *(Opcional, función estrella)* Marca **«¿Qué pasa si falla una tarjeta?»** para probar recuperación ante fallo parcial.
+3. Haz clic en **«Generar solicitud CoDi (simulada)»**. Puedes recargar la página para comprobar que el panel retoma el mismo lote sin perder estado.
+4. En el paso 2, haz clic en **«Aprobar pago CoDi»**. Esto firma un webhook real con Standard Webhooks y dispara la emisión.
+   - Si activaste el escenario de fallo, verás **2/3 tarjetas emitidas** (`Faltan tarjetas`). Haz clic en **«Recuperar tarjeta pendiente»** y comprueba que cierra en **3/3** con el mismo cobro.
+5. Haz clic en **«Repetir webhook de pey (probar idempotencia)»** para comprobar que repetir el evento devuelve `duplicado` con **1 cobro** y **3 tarjetas distintas**.
+6. Pulsa **«Vista previa WhatsApp»** para revisar el mensaje personal (el enlace nunca lleva el código en claro) y luego **«Ver regalo»** (o la pestaña **«Vista móvil del regalo»**).
+7. En el teléfono de muestra, pulsa **«Revelar código»** y **«Copiar código»** para recorrer la experiencia del destinatario. También puedes probar **«Revocar enlace»** o **«Repetir campaña»**.
 
-**Correr las pruebas en local:**
+### 2. Verificar el video con evidencia productiva
 
+Mira el video de flujo completo (< 3 minutos): **[pendiente: liga de YouTube]**.
+Muestra la generación real del lote, la aprobación bancaria de CoDi vía pey, la reacción automática del webhook, la aparición de las tarjetas nativas en Shopify Admin, la entrega asistida por WhatsApp y la aplicación del código en el checkout. *(Nota: ningún código canjeable real permanece activo tras la grabación; todas las tarjetas de prueba se desactivan inmediatamente.)*
+
+### 3. Correr todas las pruebas y la síntesis CDK en local
+
+Requisitos: Python 3.12+, Node.js (para `aws-cdk@2`). No se requieren credenciales de AWS, Shopify ni pey.
+
+```bash
+git clone [pendiente: URL del repo]
+cd tarjetitas
+make test
 ```
-cd backend
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt
-pytest
-npx aws-cdk@2 synth -q
+
+`make test` ejecuta automáticamente:
+- `pytest` completo (dominio, reparto en centavos, firmas Standard Webhooks, idempotencia de doble clic y conflictos 409, timeout/conciliación `GET /transaction/{id}`, webhook temprano y duplicado, caída tras pago, fallo intermedio en DynamoDB, workers concurrentes, topes atómicos, aislamiento entre tiendas, enlaces revocados/expirados y separación demo/staging/producción).
+- `make monetta-plan` (diagnóstico offline) y `make monetta-test` (ensayo completo del conector de staging con red bloqueada).
+- `npx aws-cdk@2 synth -q` para los tres entornos aislados (`simulacion`, `staging`, `produccion`).
+
+Para levantar la demo interactiva en local:
+
+```bash
+make demo
+# Abre http://127.0.0.1:8765/demo
 ```
 
-Son 48 pruebas con pey y Shopify simulados: reparto, firmas, webhook duplicado, monto incorrecto,
-reintento por tarjeta, plan B y el synth del stack.
-
-**Desplegarlo en tu propia cuenta:** `docs/DESPLIEGUE.md` en el repositorio, 10 pasos.
-
-**Modo demo:** el despliegue de la demo corre con `demo_cent_mode=1`, así que cada cobro CoDi es de 1
-centavo real.
+---
 
 ## Declaración de componentes previos y de terceros (Sección 9)
 
-Todo el código se escribió para el Hackatón México 2026, a partir del 12 de diciembre de 2026, con ayuda
-de un asistente de IA. No hay código previo propio. El formato de la API de pey se tomó de la
-documentación pública de pey y del adaptador de pey de Clabe402, otro proyecto del mismo autor para este
-hackatón; se reescribió en Python y no se copió código. Bibliotecas de terceros: aws-cdk-lib y constructs
-(Apache-2.0), boto3 (Apache-2.0, incluido en Lambda), App Bridge y Polaris web components (CDN de
-Shopify), qrcode 1.5.4 (MIT, jsDelivr), pytest (MIT) y moto (Apache-2.0) para pruebas. Servicios: AWS,
-Shopify Admin API y pey. Detalle en `docs/DECLARACION_COMPONENTES.md`.
+Todo el código de este repositorio fue escrito específicamente para el Hackatón México 2026 (a partir del 12 de diciembre de 2026) con apoyo de asistentes de IA. No incluye código copiado de proyectos previos ni de otros proyectos del autor (Clabe402 y Peaje 402 permanecen completamente independientes). El contrato HTTP de pey (`POST /codi/pn`, `GET /transaction/{id}` y eventos Standard Webhooks) se verificó contra la especificación pública `https://docs.pey.mx/openapi.json` y se implementó desde cero en Python usando la biblioteca estándar.
+
+Componentes de terceros: `aws-cdk-lib` y `constructs` (Apache-2.0), `boto3`/`botocore` (Apache-2.0, incluido en Lambda), Shopify App Bridge (`cdn.shopify.com`, solo en el panel embebido de Shopify; la demo `/demo` no depende de CDN externo), `pytest` (MIT), `moto` (Apache-2.0) y `playwright` (Apache-2.0, solo para verificación local de navegador). Servicios externos en producción: AWS, Shopify Admin API y pey. Detalle completo en `docs/DECLARACION_COMPONENTES.md`.

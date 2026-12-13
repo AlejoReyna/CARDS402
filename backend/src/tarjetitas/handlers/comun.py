@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import time
 
 from ..config import Config
 from ..emisores import crear_emisor
@@ -11,7 +12,7 @@ from ..pey import ClientePey
 from ..repo import Repo
 from ..secretos import Secretos
 from ..servicio import Contexto
-from ..shopify import AdminGraphQL
+from ..shopify import AdminGraphQL, refrescar_token_shopify, token_requiere_renovacion
 
 log = logging.getLogger("tarjetitas")
 log.setLevel(logging.INFO)
@@ -36,8 +37,34 @@ def construir_contexto() -> Contexto:
         return ClientePey(cred["api_key"], cfg.pey_base_url, cred.get("bank_account_id"))
 
     def fabrica_emisor(tienda: dict):
-        admin = AdminGraphQL(tienda["tienda"], tienda["access_token"], cfg.shopify_api_version)
-        return crear_emisor(cfg.emisor, admin, secretos.variante_plan_b(tienda["tienda"]))
+        tok = tienda.get("access_token")
+        if not tok:
+            sec_tok = secretos.token_shopify(tienda["tienda"]) or {}
+            if token_requiere_renovacion(sec_tok) and sec_tok.get("refresh_token"):
+                cid = str(sec_tok.get("client_id") or "")
+                sec_app = secretos.apps_shopify().get(cid) or ""
+                if cid and sec_app:
+                    renovado = refrescar_token_shopify(tienda["tienda"], cid, sec_app, sec_tok["refresh_token"])
+                    ahora_ts = int(time.time())
+                    exp_in = int(renovado.get("expires_in") or 0)
+                    ref_in = int(renovado.get("refresh_token_expires_in") or 0)
+                    secretos.guardar_token_shopify(
+                        tienda["tienda"],
+                        cid,
+                        renovado["access_token"],
+                        refresh_token=str(renovado.get("refresh_token") or sec_tok.get("refresh_token") or ""),
+                        expires_at=ahora_ts + exp_in if exp_in > 0 else 0,
+                        refresh_token_expires_at=ahora_ts + ref_in if ref_in > 0 else 0,
+                    )
+                    sec_tok = secretos.token_shopify(tienda["tienda"]) or {}
+            tok = sec_tok.get("access_token") or ""
+        admin = AdminGraphQL(tienda["tienda"], tok, cfg.shopify_api_version)
+        return crear_emisor(
+            cfg.emisor,
+            admin,
+            secretos.variante_plan_b(tienda["tienda"]),
+            plan_b_habilitado=cfg.plan_b_habilitado,
+        )
 
     return Contexto(cfg=cfg, repo=Repo(cfg.tabla), secretos=secretos, fabrica_pey=fabrica_pey,
                     fabrica_emisor=fabrica_emisor, invocar_emisor=_invocar_emisor_lambda(cfg))
@@ -51,20 +78,35 @@ def contexto() -> Contexto:
 
 
 def fijar_contexto(ctx: Contexto | None) -> None:
-    """Para pruebas."""
+    """Para pruebas y servidor local."""
     global _ctx
     _ctx = ctx
 
 
-def json_resp(status: int, datos) -> dict:
-    return {"statusCode": status, "headers": {"Content-Type": "application/json; charset=utf-8",
-                                              "Cache-Control": "no-store"},
-            "body": json.dumps(datos, ensure_ascii=False)}
+def json_resp(status: int, datos, extra: dict | None = None) -> dict:
+    return {
+        "statusCode": status,
+        "headers": {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            **(extra or {}),
+        },
+        "body": json.dumps(datos, ensure_ascii=False),
+    }
 
 
-def html_resp(status: int, html: str, extra: dict | None = None) -> dict:
-    return {"statusCode": status, "headers": {"Content-Type": "text/html; charset=utf-8", **(extra or {})},
-            "body": html}
+def html_resp(status: int, html_body: str, extra: dict | None = None) -> dict:
+    return {
+        "statusCode": status,
+        "headers": {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            **(extra or {}),
+        },
+        "body": html_body,
+    }
 
 
 def cuerpo_bytes(evento: dict) -> bytes:
@@ -86,8 +128,14 @@ def encabezados(evento: dict) -> dict:
     return {k.lower(): v for k, v in (evento.get("headers") or {}).items()}
 
 
+def query_params(evento: dict) -> dict:
+    return {str(k).lower(): str(v) for k, v in (evento.get("queryStringParameters") or {}).items()}
+
+
 def base_url(evento: dict, cfg: Config) -> str:
     if cfg.base_url_publica:
         return cfg.base_url_publica
-    dominio = (evento.get("requestContext") or {}).get("domainName", "")
-    return f"https://{dominio}" if dominio else ""
+    h = encabezados(evento)
+    proto = h.get("x-forwarded-proto", "https")
+    host = h.get("host") or (evento.get("requestContext") or {}).get("domainName", "")
+    return f"{proto}://{host}" if host else ""
