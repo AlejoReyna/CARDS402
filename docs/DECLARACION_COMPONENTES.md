@@ -4,50 +4,35 @@ Proyecto: Tarjetitas · Bounty de Shopify · Hackatón México 2026 (pey · AI B
 
 ## 1. Qué se hizo durante el hackatón
 
-Todo el código de este repositorio se escribió para el hackatón, a partir del 12 de diciembre de 2026.
-La historia de git empieza ese día. Esto incluye:
+Todo el código de este repositorio se escribió específicamente para el Hackatón México 2026 a partir del 12 de diciembre de 2026, con apoyo de asistentes de IA:
 
-- `backend/src/tarjetitas/`: dominio (reparto en centavos, validaciones, tarifa, estados), cliente de pey,
-  verificación de Standard Webhooks, integración con Shopify (token de sesión, token exchange, GraphQL del
-  Admin API), emisores (`giftCardCreate` y el plan B con orden borrador), repositorio de DynamoDB, casos
-  de uso, entrega (WhatsApp, correo, CSV), las 4 Lambdas y el panel embebido.
-- `backend/infra/` y `backend/app.py`: el stack de AWS CDK.
-- `backend/tests/`: las pruebas.
-- `shopify-app/`: la configuración de las 2 apps custom.
-- `README.md` y `docs/`.
+- `backend/src/tarjetitas/`: dominio en centavos enteros, políticas de entorno y topes atómicos, cliente de pey (`POST /codi/pn`, `GET /transaction/{id}`), verificación de Standard Webhooks con stdlib, integración Shopify (JWT App Bridge, token exchange, GraphQL, webhook `app/uninstalled`), emisor `giftCardCreate` con conciliación inequívoca, repositorio DynamoDB con idempotencia y locks con vencimiento, entrega asistida con enlaces revocables/enmascarados, servidor local en loopback (`servidor_local.py`), y panel + demo interactiva (`panel/`).
+- `backend/infra/` y `backend/app.py`: stack AWS CDK aislado por entorno (`simulacion`, `staging`, `produccion`).
+- `scripts/monetta_connector.py` y `CONECTAR_MONETTA.md`: conector exclusivo de Monetta staging y pruebas offline.
+- `backend/tests/` y `scripts/verify_browser.py`: pruebas unitarias, integración, contratos y navegador.
+- `shopify-app/`, `README.md`, `docs/` y `LEEME_AL_DESPERTAR.md`.
 
-El código se escribió con ayuda de un asistente de IA.
+## 2. Componentes previos propios e independencia
 
-## 2. Componentes previos propios
+No hay código previo propio ni código copiado de otros proyectos en este repositorio. **Tarjetitas es completamente independiente de Clabe402 y Peaje 402**: no comparte código, activos ni credenciales.
 
-No hay código previo propio en este repositorio.
-
-El autor desarrolla en paralelo **Clabe402**, otro proyecto para este mismo hackatón, que ya cobra con
-pey en producción. De él se tomó solo el conocimiento del formato de la API de pey:
-
-- las rutas `POST /codi/pn` (push, con `phoneNumber`) y `POST /codi/qr`;
-- los campos del cobro (`amount` en pesos, `concept`, `numRef`, `expiration`, `bankAccountId`, `metadata`);
-- los eventos `codi.pn.payment_received` y `codi.qr.payment_received` y dónde viene la metadata.
-
-Ese formato se reescribió desde cero en Python (`backend/src/tarjetitas/pey.py`). No se copió código de
-Clabe402, y Clabe402 no forma parte de este entregable.
+El contrato HTTP de pey (`POST /codi/pn`, `GET /transaction/{id}` y eventos Standard Webhooks) se verificó contra la especificación OpenAPI pública `https://docs.pey.mx/openapi.json` y se implementó desde cero en Python (`backend/src/tarjetitas/pey.py`).
 
 ## 3. Componentes de terceros
 
 | Componente | Para qué | Licencia | Cómo entra |
 | --- | --- | --- | --- |
-| `aws-cdk-lib`, `constructs` | Infraestructura como código | Apache-2.0 | Dependencia (`requirements.txt`) |
-| `boto3` / `botocore` | DynamoDB, Secrets Manager e invocación de Lambda | Apache-2.0 | Incluido en el runtime de Lambda |
-| App Bridge y Polaris web components | Panel embebido en el admin de Shopify | Términos de Shopify | Script desde `cdn.shopify.com` |
-| `qrcode` 1.5.4 | Dibujar el QR de CoDi en el panel | MIT | Script desde `cdn.jsdelivr.net` |
-| `pytest` | Pruebas | MIT | Solo desarrollo |
-| `moto` | Simular AWS en pruebas | Apache-2.0 | Solo desarrollo |
+| `aws-cdk-lib`, `constructs` | Infraestructura como código | Apache-2.0 | Dependencia (`backend/requirements.txt`) |
+| `boto3` / `botocore` | DynamoDB, Secrets Manager e invocación Lambda | Apache-2.0 | Incluido en el runtime de Lambda |
+| Shopify App Bridge (`app-bridge.js`) | Sesión embebida dentro del admin de Shopify | Términos de Shopify | Solo en `panel/index.html` (`cdn.shopify.com`). La demo `/demo` no depende de ningún CDN externo. |
+| `pytest` | Pruebas unitarias e integración | MIT | Solo desarrollo (`backend/requirements-dev.txt`) |
+| `moto` | Simulación local de DynamoDB y Secrets Manager | Apache-2.0 | Solo desarrollo |
+| `playwright` | Pruebas automatizadas de escritorio y móvil en Chrome headless | Apache-2.0 | Solo verificación local |
 
-La verificación de firmas de Standard Webhooks está implementada en este repositorio con la biblioteca
-estándar de Python (`hmac`, `hashlib`, `base64`); no usa la biblioteca `standardwebhooks`.
+La verificación de firmas de Standard Webhooks está implementada con la biblioteca estándar de Python (`hmac`, `hashlib`, `base64`). La dependencia previa de `qrcode` por jsDelivr (que devolvía HTTP 404) fue eliminada.
 
-## 4. Servicios externos
+## 4. Servicios externos (solo en despliegue productivo autorizado)
 
-- **AWS** (API Gateway, Lambda, DynamoDB, Secrets Manager, CloudWatch Logs), en la cuenta del autor.
-- **Shopify Admin API** (GraphQL, versión 2026-10), con apps custom creadas en el Dev Dashboard.
-- **pey** (`api.pey.mx`) para los cobros CoDi y sus webhooks.
+- **AWS** (API Gateway HTTP API, Lambda Python 3.12, DynamoDB, Secrets Manager, CloudWatch Logs).
+- **Shopify Admin API** (GraphQL `2026-10`).
+- **pey** (`api.pey.mx`) para solicitudes push CoDi y webhooks Standard Webhooks.

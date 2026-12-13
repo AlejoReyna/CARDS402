@@ -1,4 +1,8 @@
-"""Lambda `pey_webhook`: POST /webhooks/pey/{cuenta}. `cuenta` es "tarjetitas" o el dominio de la tienda."""
+"""Lambda `pey_webhook`: POST /webhooks/pey/{cuenta}.
+
+Verifica Standard Webhooks sobre los bytes originales, cuenta destino, método, referencia,
+tienda, lote y monto exacto en centavos.
+"""
 from __future__ import annotations
 
 from .. import servicio as s
@@ -13,7 +17,7 @@ def handler(evento, _contexto=None):
     cuenta_ruta = ((evento.get("pathParameters") or {}).get("cuenta") or "").lower()
     if cuenta_ruta == s.CUENTA_TARJETITAS:
         cuenta, cred = s.CUENTA_TARJETITAS, ctx.secretos.pey_tarjetitas()
-    elif DOMINIO_TIENDA.match(cuenta_ruta):
+    elif DOMINIO_TIENDA.match(cuenta_ruta) and ctx.cfg.modo_vender_habilitado:
         cuenta, cred = f"tienda:{cuenta_ruta}", ctx.secretos.tienda(cuenta_ruta)
     else:
         return json_resp(404, {"error": "cuenta desconocida"})
@@ -35,10 +39,10 @@ def handler(evento, _contexto=None):
         return json_resp(200, {"resultado": "ignorado"})
 
     servicio_id = pago.externos.get("servicio_id")
-    if servicio_id and cuenta == s.CUENTA_TARJETITAS:
+    if servicio_id and cuenta == s.CUENTA_TARJETITAS and ctx.cfg.modo_vender_habilitado:
         resultado = s.procesar_pago_servicio(ctx, pago, str(servicio_id), webhook_id)
     else:
         resultado = s.procesar_pago(ctx, pago, cuenta, webhook_id)
     log.info({"evento": "pago", "resultado": resultado, "tx": pago.transaction_id, "lote": pago.lote_id})
-    # 200 también para duplicados e ignorados: pey no debe reintentar algo que ya se decidió.
+    # 200 también para duplicados, ignorados y pendiente_cotejo: pey no debe reintentar lo ya decidido.
     return json_resp(200, {"resultado": resultado})

@@ -7,3 +7,7 @@ cdk.out/
 node_modules/
 .env
 .shopify/
+.monetta-staging/
+.tarjetitas-local/
+shopify-app/shopify.app.monetta-staging.toml
+

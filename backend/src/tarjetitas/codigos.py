@@ -1,13 +1,15 @@
-"""Códigos de tarjeta y tokens de la página pública, derivados con HMAC.
+"""Códigos de tarjeta y tokens revocables/con caducidad de la página pública, derivados con HMAC.
 
-El código completo nunca se guarda: se vuelve a calcular con la llave secreta. Como depende
-solo de (lote_id, índice), sirve también de llave de idempotencia: reintentar la emisión de
-la misma tarjeta manda el mismo código, y Shopify rechaza un código repetido.
+El código completo nunca se guarda en DynamoDB: se vuelve a calcular con la llave secreta.
+Como depende solo de (lote_id, índice), sirve también de llave de idempotencia: reintentar la
+emisión de la misma tarjeta manda el mismo código, y Shopify rechaza un código repetido.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
+import secrets
+import time
 
 # 32 símbolos sin I, O, 0 ni 1, para que se lea bien en un mensaje.
 ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -44,7 +46,34 @@ def agrupar_codigo(codigo: str) -> str:
     return " ".join(codigo[i : i + 4] for i in range(0, len(codigo), 4))
 
 
+def nuevo_enlace_id() -> str:
+    return secrets.token_hex(6)
+
+
+def token_enlace(llave: bytes, lote_id: str, indice: int, enlace_id: str, expira_ts: int) -> str:
+    """Token individual con identificador revocable y caducidad firmada."""
+    firma = _base32(_hmac(llave, "enlace", f"{lote_id}:{indice}:{enlace_id}:{expira_ts}"), 20)
+    return f"{lote_id}.{indice}.{enlace_id}.{expira_ts}.{firma}"
+
+
+def leer_token_enlace(llave: bytes, token: str) -> tuple[str, int, str, int] | None:
+    partes = token.split(".")
+    if len(partes) != 5 or not partes[1].isdigit() or not partes[3].isdigit():
+        return None
+    lote_id, indice, enlace_id, expira_ts = partes[0], int(partes[1]), partes[2], int(partes[3])
+    esperado = token_enlace(llave, lote_id, indice, enlace_id, expira_ts)
+    if not hmac.compare_digest(esperado, token):
+        return None
+    return lote_id, indice, enlace_id, expira_ts
+
+
+def enlace_expirado(expira_ts: int, ahora: int | None = None) -> bool:
+    ahora_ts = int(time.time()) if ahora is None else int(ahora)
+    return expira_ts <= ahora_ts
+
+
 def token_pagina(llave: bytes, lote_id: str, indice: int) -> str:
+    """Compatibilidad para pruebas unitarias previas de derivación determinista."""
     firma = _base32(_hmac(llave, "pagina", f"{lote_id}:{indice}"), 20)
     return f"{lote_id}.{indice}.{firma}"
 
