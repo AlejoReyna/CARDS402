@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23C84B31'/%3E%3Crect x='6' y='9' width='20' height='14' rx='3' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath d='M6 14h20M16 9v14' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/tema.css">
+<title>Tarjetitas · Demo en Shopify Admin</title>
+</head>
+<body>
+
+<div class="sh-sim-strip" role="region" aria-label="Aviso de simulación">
+  <div class="sh-sim-strip-inner">
+    <div class="sh-sim-left">
+      <span class="sh-sim-pill"><span class="sh-sim-dot" aria-hidden="true"></span> Simulación · Sin cobros ni saldo real</span>
+      <span>Ejecuta el reparto real, webhooks firmados y recuperación con adaptadores simulados.</span>
+    </div>
+    <div class="sh-sim-actions">
+      <button id="btn-reiniciar-demo" class="tt-btn sm" type="button">Reiniciar sesión</button>
+    </div>
+  </div>
+</div>
+
+<header class="sh-topbar" aria-label="Barra ilustrativa del administrador de Shopify">
+  <button id="btn-toggle-sidebar" class="sh-menu-btn" type="button" aria-expanded="false" aria-controls="sh-sidebar">Menú</button>
+  <div class="sh-logo">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6 7h12l-1 13H7L6 7z"></path>
+      <path d="M9 7a3 3 0 0 1 6 0"></path>
+    </svg>
+    <span>Shopify Admin</span>
+  </div>
+  <div class="sh-search" aria-hidden="true">
+    <span>Buscar en la tienda…</span>
+    <span class="sh-search-tag">Demo</span>
+  </div>
+  <div class="sh-store-pill" title="Tienda ficticia de demostración">
+    <span id="topbar-store-avatar" class="sh-store-avatar">CN</span>
+    <span id="topbar-store-name" class="sh-store-name">Café Nube</span>
+  </div>
+</header>
+
+<div class="sh-layout">
+  <nav id="sh-sidebar" class="sh-sidebar" aria-label="Navegación ilustrativa de Shopify Admin">
+    <span class="sh-nav-item ilustrativo" aria-disabled="true">Inicio</span>
+    <span class="sh-nav-item ilustrativo" aria-disabled="true">Pedidos</span>
+    <span class="sh-nav-item ilustrativo" aria-disabled="true">Productos</span>
+    <span class="sh-nav-item sub ilustrativo" aria-disabled="true">Tarjetas de regalo</span>
+    <span class="sh-nav-item ilustrativo" aria-disabled="true">Clientes</span>
+    <span class="sh-nav-item ilustrativo" aria-disabled="true">Marketing</span>
+    <span class="sh-nav-item ilustrativo" aria-disabled="true">Analíticas</span>
+    <div class="sh-nav-section">Apps</div>
+    <span class="sh-nav-item active" aria-current="page"><span class="sh-nav-dot" aria-hidden="true"></span>Tarjetitas</span>
+    <div class="sh-nav-foot">Navegación ilustrativa de demostración. En Shopify real el panel corre embebido vía App Bridge.</div>
+  </nav>
+
+  <main class="tt-main">
+    <div class="tt-container">
+
+      <div class="tt-page-header">
+        <div class="tt-title-group">
+          <div class="tt-app-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="6" width="20" height="13" rx="3"></rect>
+              <path d="M2 11h20"></path>
+              <path d="M12 6v13"></path>
+            </svg>
+          </div>
+          <div>
+            <h1 id="titulo-app">Tarjetitas</h1>
+            <p id="subtitulo-app" class="tt-page-subtitle"></p>
+          </div>
+        </div>
+        <div class="tt-header-meta">
+          <span class="tt-badge info">Regalar · Push CoDi · giftCardCreate</span>
+        </div>
+      </div>
+
+      <div id="aviso" class="tt-banner info oculto" role="status" aria-live="polite"></div>
+
+      <section class="tt-card tt-quickbar" aria-label="Inicio rápido de demostración">
+        <div class="tt-quickbar-copy">
+          <strong>Prueba el flujo completo en 60 segundos</strong>
+          <span>Carga tres clientes ficticios, reparte $100 MXN exactos ($33.34, $33.33 y $33.33), autoriza un solo cobro CoDi de $45 y recorre la entrega por WhatsApp.</span>
+        </div>
+        <div class="tt-quickbar-actions">
+          <button id="btn-ejemplo-3" class="tt-btn brand" type="button">Probar con tres regalos</button>
+          <button id="btn-crear-propio" class="tt-btn" type="button">Crear mi propio lote</button>
+          <button id="btn-ejemplo-900" class="tt-btn ghost sm" type="button">Ejemplo $900</button>
+        </div>
+      </section>
+
+      <section class="tt-card" aria-labelledby="h-nuevo-lote">
+        <div class="tt-card-head">
+          <div>
+            <h2 id="h-nuevo-lote">Nuevo lote de tarjetas</h2>
+            <p class="tt-card-sub">Tu tienda respalda el saldo de las tarjetas y paga $15 MXN de tarifa por tarjeta emitida con una sola solicitud CoDi.</p>
+          </div>
+        </div>
+
+        <div class="tt-form-grid">
+          <div class="tt-field">
+            <label for="n">Número de tarjetas</label>
+            <input id="n" type="number" min="1" max="50" value="3">
+          </div>
+          <div class="tt-field">
+            <label for="total">Saldo total a repartir (MXN)</label>
+            <input id="total" inputmode="decimal" value="100">
+          </div>
+          <div class="tt-field">
+            <label for="reparto">Reparto</label>
+            <select id="reparto">
+              <option value="iguales">A partes iguales</option>
+              <option value="manual">Manual por tarjeta</option>
+            </select>
+          </div>
+          <div class="tt-field">
+            <label for="telefono">Celular para CoDi (10 dígitos)</label>
+            <input id="telefono" inputmode="numeric" maxlength="16" value="8112345678" placeholder="8112345678">
+          </div>
+        </div>
+
+        <div id="caja-montos" class="tt-field oculto" style="margin-top:12px">
+          <label for="montos">Importes individuales separados por coma (o como 4ª columna al pegar)</label>
+          <input id="montos" placeholder="33.34, 33.33, 33.33">
+        </div>
+
+        <div class="tt-field" style="margin-top:12px">
+          <label for="destinatarios">Destinatarios pegados desde Excel o Google Sheets (Nombre, WhatsApp, Correo [, Importe])</label>
+          <textarea id="destinatarios" placeholder="Sofía Hernández, 8112345678, sofia@ejemplo.mx"></textarea>
+          <div id="hint-destinatarios" class="tt-hint"></div>
+        </div>
+
+        <div id="errores-filas" class="tt-row-errors oculto" role="alert"></div>
+
+        <div class="tt-actions">
+          <button id="btn-previa" class="tt-btn" type="button">Ver reparto y tarifa</button>
+          <button id="btn-cobrar" class="tt-btn primary" type="button" disabled>Simular cobro CoDi</button>
+        </div>
+
+        <div id="resumen" class="oculto"></div>
+      </section>
+
+      <section class="tt-jury-bar" aria-label="Escenarios interactivos para el jurado">
+        <span class="tt-jury-label">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+          Prueba qué pasa si…
+        </span>
+        <div class="tt-jury-controls">
+          <label id="lbl-fallo-demo" class="tt-toggle-chip">
+            <input id="chk-fallo-demo" type="checkbox">
+            <span>1. Falla una tarjeta</span>
+          </label>
+          <button id="btn-sim-repetir-wh" class="tt-btn sm" type="button" disabled>2. Se repite el webhook</button>
+          <button id="btn-sim-rechazar-esc" class="tt-btn sm" type="button" disabled>3. Banco rechaza cobro</button>
+          <button id="btn-sim-monto-malo" class="tt-btn sm" type="button" disabled>4. Monto incorrecto</button>
+        </div>
+      </section>
+
+      <section id="simulador-codi" class="tt-card oculto" aria-live="polite" aria-labelledby="h-codi-sim">
+        <div class="tt-card-head">
+          <div>
+            <h2 id="h-codi-sim">Solicitud de cobro CoDi</h2>
+            <p class="tt-card-sub">Representación ilustrativa de la notificación push que recibe el comercio en su app bancaria mexicana.</p>
+          </div>
+          <span class="tt-badge warning">Esperando autorización</span>
+        </div>
+
+        <div class="tt-codi-stage">
+          <div class="tt-bank-phone" role="region" aria-label="Notificación bancaria simulada de CoDi">
+            <div class="tt-bank-topbar">
+              <span>Banco de ejemplo</span>
+              <span class="tt-codi-chip">CoDi</span>
+            </div>
+            <div class="tt-bank-body">
+              <div class="tt-bank-kicker">Solicitud de pago</div>
+              <div id="bank-monto" class="tt-bank-amount">$45.00 MXN</div>
+              <div id="bank-concepto" class="tt-bank-concept">Tarjetitas · Lote #101</div>
+              <div id="bank-ref" class="tt-bank-ref">Referencia verificada · Push al celular</div>
+              <div class="tt-bank-status"><span id="bank-estado-badge" class="tt-badge warning">Pendiente de aprobación</span></div>
+              <div class="tt-bank-actions">
+                <button id="btn-sim-rechazar" class="tt-btn danger" type="button">Rechazar</button>
+                <button id="btn-sim-aprobar" class="tt-btn success" type="button">Aprobar pago</button>
+              </div>
+            </div>
+            <div class="tt-bank-foot">Simulación bancaria · Sin dinero real ni credenciales</div>
+          </div>
+
+          <div class="tt-codi-context">
+            <h3>¿Qué sucederá al aprobar?</h3>
+            <p id="sim-texto">Al aprobar se firma un webhook real con Standard Webhooks y se envía al procesador de pagos del backend, que valida firma, cuenta, referencia y monto exacto antes de invocar <code>giftCardCreate</code>.</p>
+            <div id="sim-alerta-codi" class="tt-banner critical oculto"></div>
+            <div class="tt-actions" style="margin-top:4px">
+              <button id="btn-sim-monto-malo-inline" class="tt-btn sm" type="button">Probar pago con monto incorrecto (+$1.00)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="banner-verificado" class="tt-proof-banner oculto" role="status" aria-live="polite">
+        <div>
+          <div id="proof-titulo" class="tt-proof-title">✓ Lote completado</div>
+          <div id="proof-sub" class="tt-proof-sub">Contadores comprobados directamente en el backend de este lote.</div>
+        </div>
+        <div class="tt-proof-metrics">
+          <div class="tt-proof-metric"><strong id="proof-cobros">1</strong><span>pago CoDi</span></div>
+          <div class="tt-proof-metric"><strong id="proof-tarjetas">3</strong><span>tarjetas</span></div>
+          <div class="tt-proof-metric"><strong id="proof-duplicados">0</strong><span>duplicados</span></div>
+        </div>
+      </div>
+
+      <details id="panel-backend" class="tt-console-card oculto" open>
+        <summary>
+          <span>Qué pasa por dentro · Registro de ejecución</span>
+          <span class="tt-console-meta">Eventos derivados de respuestas reales del backend · sanitizados</span>
+        </summary>
+        <ol id="console-eventos" class="tt-console-list"></ol>
+      </details>
+
+      <section id="detalle" class="tt-card oculto" aria-labelledby="h-detalle">
+        <div class="tt-card-head">
+          <div>
+            <h2 id="h-detalle">Tarjetas del lote</h2>
+            <p id="detalle-sub" class="tt-card-sub"></p>
+          </div>
+          <div id="detalle-badge"></div>
+        </div>
+
+        <div id="detalle-alerta" class="tt-banner warning oculto" style="margin-bottom:12px"></div>
+
+        <div class="tt-actions" style="margin-top:0;margin-bottom:14px">
+          <button id="btn-reintentar" class="tt-btn primary oculto" type="button">Recuperar tarjeta pendiente</button>
+          <button id="btn-conciliar" class="tt-btn oculto" type="button">Conciliar cobro</button>
+          <button id="btn-refrescar" class="tt-btn sm oculto" type="button">Actualizar estado</button>
+          <button id="btn-repetir-campana" class="tt-btn sm oculto" type="button">Repetir campaña</button>
+          <button id="btn-csv" class="tt-btn sm oculto" type="button">Exportar CSV (enmascarado)</button>
+        </div>
+
+        <div class="tt-delivery-split">
+          <div class="tt-table-wrap">
+            <table class="tt-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Destinatario</th>
+                  <th>Monto</th>
+                  <th>Estado</th>
+                  <th>Entrega</th>
+                </tr>
+              </thead>
+              <tbody id="tarjetas"></tbody>
+            </table>
+          </div>
+
+          <aside id="panel-preview" class="tt-preview-aside" aria-label="Vista previa lateral de entrega">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <strong style="font-size:13px">Vista previa de entrega</strong>
+              <span id="aside-selected-label" class="tt-hint" style="margin:0"></span>
+            </div>
+            <div class="tt-aside-tabs" role="tablist" aria-label="Canal de vista previa">
+              <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="wa" aria-selected="true">WhatsApp</button>
+              <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="correo" aria-selected="false">Correo</button>
+              <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="tarjeta" aria-selected="false">Tarjeta</button>
+              <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="csv" aria-selected="false">CSV</button>
+            </div>
+            <div id="aside-contenido"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="tt-card" aria-labelledby="h-lotes">
+        <div class="tt-card-head">
+          <div>
+            <h2 id="h-lotes">Lotes recientes</h2>
+            <p class="tt-card-sub">Historial aislado en esta sesión de demostración.</p>
+          </div>
+        </div>
+        <div class="tt-table-wrap">
+          <table class="tt-table">
+            <thead>
+              <tr>
+                <th>Ref.</th>
+                <th>Fecha</th>
+                <th>Tarjetas</th>
+                <th>Saldo</th>
+                <th>Tarifa</th>
+                <th>Cargo CoDi</th>
+                <th>Estado</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody id="lotes"><tr><td colspan="8">Cargando…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="tt-card" aria-labelledby="h-marca">
+        <div class="tt-card-head">
+          <div>
+            <h2 id="h-marca">Personalización de la tarjeta</h2>
+            <p class="tt-card-sub">Cambia el nombre o el color y previsualiza el regalo al instante antes de guardar.</p>
+          </div>
+        </div>
+        <div class="tt-brand-grid">
+          <div>
+            <div class="tt-form-grid-3">
+              <div class="tt-field">
+                <label for="marca-nombre">Nombre de la tienda</label>
+                <input id="marca-nombre" value="Café Nube" maxlength="60">
+              </div>
+              <div class="tt-field">
+                <label for="marca-color">Color de la tarjeta</label>
+                <input id="marca-color" type="color" value="#C84B31">
+              </div>
+              <div class="tt-field">
+                <label for="marca-logo">Logo HTTPS</label>
+                <input id="marca-logo" disabled placeholder="Solo en Shopify real">
+              </div>
+            </div>
+            <div class="tt-swatches" aria-label="Colores sugeridos">
+              <button type="button" class="tt-swatch activo" data-swatch="#C84B31" style="background:#C84B31" title="Terracota Tarjetitas"></button>
+              <button type="button" class="tt-swatch" data-swatch="#1F6F50" style="background:#1F6F50" title="Verde bosque"></button>
+              <button type="button" class="tt-swatch" data-swatch="#1E3A5F" style="background:#1E3A5F" title="Azul marino"></button>
+              <button type="button" class="tt-swatch" data-swatch="#6B21A8" style="background:#6B21A8" title="Ciruela"></button>
+              <button type="button" class="tt-swatch" data-swatch="#1F2937" style="background:#1F2937" title="Carbón"></button>
+            </div>
+            <div class="tt-actions">
+              <button id="btn-marca" class="tt-btn" type="button">Guardar marca</button>
+              <span class="tt-hint" style="margin:0">Al guardar se actualiza la tarjeta móvil real de este lote.</span>
+            </div>
+          </div>
+
+          <div id="marca-preview-card" class="tt-mini-card" aria-label="Previsualización de tarjeta personalizada">
+            <div class="tt-mini-card-top">
+              <span id="marca-preview-nombre" class="tt-mini-badge">Café Nube</span>
+              <span style="font-size:11px;opacity:.85;text-transform:uppercase;letter-spacing:.06em">Tarjeta de regalo</span>
+            </div>
+            <div class="tt-mini-amt">$33.34 <span style="font-size:13px;font-weight:600">MXN</span></div>
+            <div style="font-size:12px;opacity:.92">Para usar en <span id="marca-preview-tienda">Café Nube</span></div>
+            <div class="tt-mini-code">•••• EJEM</div>
+          </div>
+        </div>
+      </section>
+
+      <p class="tt-demo-footnote">Contexto ilustrativo en <code>/demo</code>: barra y menú de Shopify Admin, notificación bancaria de ejemplo y adaptadores simulados de pey/Shopify. Lógica real ejecutada en el servidor: reparto exacto en centavos, validación por fila, idempotencia, verificación Standard Webhooks, recuperación parcial, enlaces revocables y CSV enmascarado.</p>
+    </div>
+  </main>
+</div>
+
+<script>
+window.TARJETITAS_CONFIG = {
+  mode: "demo",
+  apiBase: "/demo/api",
+  simBase: "/demo/sim",
+  giftPrefix: "/demo/t/"
+};
+</script>
+<script src="/assets/textos.js"></script>
+<script src="/assets/panel.js"></script>
+</body>
+</html>

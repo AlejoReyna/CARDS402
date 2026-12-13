@@ -4,238 +4,242 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="shopify-api-key" content="__API_KEY__">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23C84B31'/%3E%3Crect x='6' y='9' width='20' height='14' rx='3' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath d='M6 14h20M16 9v14' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E">
 <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
-<script src="https://cdn.shopify.com/shopifycloud/polaris-1.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js" defer></script>
-<title>Tarjetitas</title>
-<style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-  label { display: block; font-size: 13px; color: #4a4a4a; margin-bottom: 4px; }
-  input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #c9cccf;
-    border-radius: 8px; font: inherit; background: #fff; }
-  textarea { min-height: 72px; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #ebebeb; vertical-align: top; }
-  .acciones a, .acciones button { margin-right: 6px; }
-  .resumen { background: #f6f6f7; border-radius: 10px; padding: 12px; margin-top: 12px; }
-  .oculto { display: none; }
-  .fila { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
-  #qr canvas { max-width: 220px; }
-  a.boton { display: inline-block; padding: 6px 10px; border-radius: 8px; background: #303030; color: #fff;
-    text-decoration: none; font-size: 13px; }
-  a.boton.wa { background: #1f8f4e; }
-</style>
+<link rel="stylesheet" href="/assets/tema.css">
+<title>Tarjetitas · Shopify</title>
 </head>
 <body>
-<s-page heading="Tarjetitas">
-  <s-banner id="aviso" tone="info" class="oculto"></s-banner>
+<div class="tt-embedded-shell">
+  <div class="tt-container">
 
-  <s-section heading="Nuevo lote de tarjetas">
-    <div class="grid">
-      <div><label for="modo">Modo</label>
-        <select id="modo"><option value="regalar">Regalar (la tienda paga el servicio)</option>
-          <option value="vender">Vender (una empresa paga las tarjetas)</option></select></div>
-      <div><label for="n">Número de tarjetas</label><input id="n" type="number" min="1" max="100" value="10"></div>
-      <div><label for="total">Monto total en pesos</label><input id="total" inputmode="decimal" value="500"></div>
-      <div><label for="reparto">Reparto</label>
-        <select id="reparto"><option value="iguales">A partes iguales</option><option value="manual">A mano</option></select></div>
+    <div class="tt-page-header">
+      <div class="tt-title-group">
+        <div class="tt-app-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="6" width="20" height="13" rx="3"></rect>
+            <path d="M2 11h20"></path>
+            <path d="M12 6v13"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 id="titulo-app">Tarjetitas</h1>
+          <p id="subtitulo-app" class="tt-page-subtitle"></p>
+        </div>
+      </div>
+      <div class="tt-header-meta">
+        <span id="entorno-badge" class="tt-badge info">Regalar · Push CoDi</span>
+      </div>
     </div>
-    <div id="caja-montos" class="oculto" style="margin-top:12px">
-      <label for="montos">Montos, separados por coma (deben sumar el total)</label>
-      <input id="montos" placeholder="100, 100, 50, 50, 50, 50, 50, 50">
-    </div>
-    <div style="margin-top:12px">
-      <label for="destinatarios">Destinatarios, uno por línea: nombre, WhatsApp, correo (opcional)</label>
-      <textarea id="destinatarios" placeholder="Ana López, 8112345678, ana@empresa.mx"></textarea>
-    </div>
-    <div class="grid" style="margin-top:12px">
-      <div><label for="comprador">Quién compra (opcional)</label><input id="comprador" placeholder="Empresa S.A."></div>
-      <div><label for="telefono">Celular para el cobro CoDi (vacío: QR)</label><input id="telefono" inputmode="numeric" maxlength="10"></div>
-    </div>
-    <div class="fila">
-      <s-button id="btn-previa">Ver reparto</s-button>
-      <s-button id="btn-cobrar" variant="primary" disabled>Cobrar con CoDi</s-button>
-    </div>
-    <div id="resumen" class="resumen oculto"></div>
-    <div id="cobro" class="resumen oculto"><div id="cobro-texto"></div><div id="qr"></div></div>
-  </s-section>
 
-  <s-section heading="Lotes">
-    <table><thead><tr><th>Lote</th><th>Modo</th><th>Tarjetas</th><th>Total</th><th>Estado</th><th></th></tr></thead>
-      <tbody id="lotes"><tr><td colspan="6">Cargando…</td></tr></tbody></table>
-  </s-section>
+    <div id="aviso" class="tt-banner info oculto" role="status" aria-live="polite"></div>
 
-  <s-section id="detalle" heading="Tarjetas del lote" class="oculto">
-    <div class="fila"><s-button id="btn-csv">Descargar CSV</s-button><s-button id="btn-reintentar" class="oculto">Reintentar las que fallaron</s-button></div>
-    <table><thead><tr><th>#</th><th>Monto</th><th>Para</th><th>Estado</th><th>Entrega</th></tr></thead>
-      <tbody id="tarjetas"></tbody></table>
-  </s-section>
+    <section class="tt-card" aria-labelledby="h-nuevo-lote">
+      <div class="tt-card-head">
+        <div>
+          <h2 id="h-nuevo-lote">Nuevo lote de tarjetas</h2>
+          <p class="tt-card-sub">Tu tienda respalda el saldo de las tarjetas y paga la tarifa de emisión con una sola solicitud CoDi push.</p>
+        </div>
+      </div>
 
-  <s-section heading="Marca de la tarjeta">
-    <div class="grid">
-      <div><label for="marca-nombre">Nombre que aparece</label><input id="marca-nombre"></div>
-      <div><label for="marca-logo">Liga https del logo</label><input id="marca-logo" placeholder="https://…/logo.png"></div>
-      <div><label for="marca-color">Color</label><input id="marca-color" type="color" value="#E4572E"></div>
+      <div class="tt-form-grid">
+        <div class="tt-field">
+          <label for="n">Número de tarjetas</label>
+          <input id="n" type="number" min="1" max="100" value="3">
+        </div>
+        <div class="tt-field">
+          <label for="total">Saldo total a repartir (MXN)</label>
+          <input id="total" inputmode="decimal" value="100">
+        </div>
+        <div class="tt-field">
+          <label for="reparto">Reparto</label>
+          <select id="reparto">
+            <option value="iguales">A partes iguales</option>
+            <option value="manual">Manual por tarjeta</option>
+          </select>
+        </div>
+        <div class="tt-field">
+          <label for="telefono">Celular para CoDi (10 dígitos)</label>
+          <input id="telefono" inputmode="numeric" maxlength="16" placeholder="Ej. 8112345678">
+        </div>
+      </div>
+
+      <div id="caja-montos" class="tt-field oculto" style="margin-top:12px">
+        <label for="montos">Importes individuales separados por coma (o como 4ª columna al pegar)</label>
+        <input id="montos" placeholder="33.34, 33.33, 33.33">
+      </div>
+
+      <div class="tt-field" style="margin-top:12px">
+        <label for="destinatarios">Destinatarios pegados desde Excel o Google Sheets (Nombre, WhatsApp, Correo [, Importe])</label>
+        <textarea id="destinatarios" placeholder="Nombre, 10 dígitos WhatsApp, correo@ejemplo.com"></textarea>
+        <div class="tt-hint">Acepta comas o tabuladores. Un error en una fila nunca cambia la asignación entre persona e importe.</div>
+      </div>
+
+      <div id="errores-filas" class="tt-row-errors oculto" role="alert"></div>
+
+      <div class="tt-actions">
+        <button id="btn-previa" class="tt-btn" type="button">Ver reparto y tarifa</button>
+        <button id="btn-cobrar" class="tt-btn primary" type="button" disabled>Autorizar cobro con CoDi</button>
+      </div>
+
+      <div id="resumen" class="oculto"></div>
+    </section>
+
+    <section id="codi-real-estado" class="tt-card oculto" aria-live="polite">
+      <div class="tt-card-head">
+        <div>
+          <h2>Solicitud CoDi en espera de autorización</h2>
+          <p id="codi-real-texto" class="tt-card-sub">Revisa la notificación push en tu aplicación bancaria para aprobar el cobro. Al confirmarse, las tarjetas se crearán automáticamente en Shopify.</p>
+        </div>
+        <span class="tt-badge warning">Esperando CoDi</span>
+      </div>
+    </section>
+
+    <div id="banner-verificado" class="tt-proof-banner oculto" role="status" aria-live="polite">
+      <div>
+        <div id="proof-titulo" class="tt-proof-title">✓ Lote emitido</div>
+        <div id="proof-sub" class="tt-proof-sub">Todas las tarjetas fueron verificadas en Shopify.</div>
+      </div>
+      <div class="tt-proof-metrics">
+        <div class="tt-proof-metric"><strong id="proof-cobros">1</strong><span>pago CoDi</span></div>
+        <div class="tt-proof-metric"><strong id="proof-tarjetas">0</strong><span>tarjetas</span></div>
+      </div>
     </div>
-    <div class="fila"><s-button id="btn-marca">Guardar marca</s-button></div>
-  </s-section>
 
-  <s-section heading="Cuenta de pey de la tienda (solo para vender)">
-    <p id="pey-estado">Para vender tarjetas, el comprador paga a la cuenta de pey de tu tienda.</p>
-    <div class="grid">
-      <div><label for="pey-llave">Llave de API de pey</label><input id="pey-llave" type="password" autocomplete="off"></div>
-      <div><label for="pey-whsec">Secreto de webhook (whsec_…)</label><input id="pey-whsec" type="password" autocomplete="off"></div>
-      <div><label for="pey-cuenta">bankAccountId</label><input id="pey-cuenta" autocomplete="off"></div>
-    </div>
-    <div class="fila"><s-button id="btn-pey">Conectar pey</s-button></div>
-  </s-section>
+    <section id="detalle" class="tt-card oculto" aria-labelledby="h-detalle">
+      <div class="tt-card-head">
+        <div>
+          <h2 id="h-detalle">Tarjetas del lote</h2>
+          <p id="detalle-sub" class="tt-card-sub"></p>
+        </div>
+        <div id="detalle-badge"></div>
+      </div>
 
-  <s-section heading="Servicio de Tarjetitas">
-    <p id="adeudo">Sin pagos pendientes.</p>
-    <div class="fila"><s-button id="btn-servicio" class="oculto">Pagar servicio con CoDi</s-button></div>
-  </s-section>
-</s-page>
+      <div id="detalle-alerta" class="tt-banner warning oculto" style="margin-bottom:12px"></div>
+
+      <div class="tt-actions" style="margin-top:0;margin-bottom:14px">
+        <button id="btn-reintentar" class="tt-btn primary oculto" type="button">Recuperar tarjetas pendientes</button>
+        <button id="btn-conciliar" class="tt-btn oculto" type="button">Conciliar cobro</button>
+        <button id="btn-refrescar" class="tt-btn sm oculto" type="button">Actualizar estado</button>
+        <button id="btn-repetir-campana" class="tt-btn sm oculto" type="button">Repetir campaña</button>
+        <button id="btn-csv" class="tt-btn sm oculto" type="button">Exportar CSV (enmascarado)</button>
+      </div>
+
+      <div class="tt-delivery-split">
+        <div class="tt-table-wrap">
+          <table class="tt-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Destinatario</th>
+                <th>Monto</th>
+                <th>Estado</th>
+                <th>Entrega</th>
+              </tr>
+            </thead>
+            <tbody id="tarjetas"></tbody>
+          </table>
+        </div>
+
+        <aside id="panel-preview" class="tt-preview-aside" aria-label="Vista previa lateral de entrega">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <strong style="font-size:13px">Vista previa de entrega</strong>
+            <span id="aside-selected-label" class="tt-hint" style="margin:0"></span>
+          </div>
+          <div class="tt-aside-tabs" role="tablist" aria-label="Canal de vista previa">
+            <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="wa" aria-selected="true">WhatsApp</button>
+            <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="correo" aria-selected="false">Correo</button>
+            <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="tarjeta" aria-selected="false">Tarjeta</button>
+            <button type="button" class="tt-aside-tab" role="tab" data-aside-tab="csv" aria-selected="false">CSV</button>
+          </div>
+          <div id="aside-contenido"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="tt-card" aria-labelledby="h-lotes">
+      <div class="tt-card-head">
+        <div>
+          <h2 id="h-lotes">Lotes recientes</h2>
+        </div>
+      </div>
+      <div class="tt-table-wrap">
+        <table class="tt-table">
+          <thead>
+            <tr>
+              <th>Ref.</th>
+              <th>Fecha</th>
+              <th>Tarjetas</th>
+              <th>Saldo</th>
+              <th>Tarifa</th>
+              <th>Cargo CoDi</th>
+              <th>Estado</th>
+              <th>Acción</th>
+            </tr>
+          </thead>
+          <tbody id="lotes"><tr><td colspan="8">Cargando…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="tt-card" aria-labelledby="h-marca">
+      <div class="tt-card-head">
+        <div>
+          <h2 id="h-marca">Personalización de la tarjeta</h2>
+          <p class="tt-card-sub">Personaliza cómo ve el regalo tu destinatario antes de guardar.</p>
+        </div>
+      </div>
+      <div class="tt-brand-grid">
+        <div>
+          <div class="tt-form-grid-3">
+            <div class="tt-field">
+              <label for="marca-nombre">Nombre de la tienda</label>
+              <input id="marca-nombre" maxlength="60">
+            </div>
+            <div class="tt-field">
+              <label for="marca-color">Color de la tarjeta</label>
+              <input id="marca-color" type="color" value="#C84B31">
+            </div>
+            <div class="tt-field">
+              <label for="marca-logo">URL https del logo</label>
+              <input id="marca-logo" placeholder="https://…/logo.png">
+            </div>
+          </div>
+          <div class="tt-swatches" aria-label="Colores sugeridos">
+            <button type="button" class="tt-swatch activo" data-swatch="#C84B31" style="background:#C84B31" title="Terracota"></button>
+            <button type="button" class="tt-swatch" data-swatch="#1F6F50" style="background:#1F6F50" title="Verde bosque"></button>
+            <button type="button" class="tt-swatch" data-swatch="#1E3A5F" style="background:#1E3A5F" title="Azul marino"></button>
+            <button type="button" class="tt-swatch" data-swatch="#6B21A8" style="background:#6B21A8" title="Ciruela"></button>
+            <button type="button" class="tt-swatch" data-swatch="#1F2937" style="background:#1F2937" title="Carbón"></button>
+          </div>
+          <div class="tt-actions">
+            <button id="btn-marca" class="tt-btn" type="button">Guardar marca</button>
+          </div>
+        </div>
+
+        <div id="marca-preview-card" class="tt-mini-card" aria-label="Previsualización de tarjeta personalizada">
+          <div class="tt-mini-card-top">
+            <span id="marca-preview-nombre" class="tt-mini-badge">Tu tienda</span>
+            <span style="font-size:11px;opacity:.85;text-transform:uppercase;letter-spacing:.06em">Tarjeta de regalo</span>
+          </div>
+          <div class="tt-mini-amt">$100.00 <span style="font-size:13px;font-weight:600">MXN</span></div>
+          <div style="font-size:12px;opacity:.92">Para usar en <span id="marca-preview-tienda">Tu tienda</span></div>
+          <div class="tt-mini-code">•••• ABCD</div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
 
 <script>
-const $ = (id) => document.getElementById(id);
-const mxn = (c) => "$" + (c / 100).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const ESTADOS = { pendiente_pago: "Esperando pago", pagado: "Pagado", emitiendo: "Emitiendo",
-  emitido: "Emitido", fallo_parcial: "Faltan tarjetas", pendiente: "Pendiente", emitida: "Emitida", fallo: "Falló" };
-const TONOS = { emitido: "success", emitida: "success", fallo_parcial: "critical", fallo: "critical", pendiente_pago: "attention" };
-let estado = null, loteAbierto = null, sondeo = null;
-
-async function api(ruta, opciones = {}) {
-  const token = await shopify.idToken();
-  const r = await fetch(ruta, { ...opciones, headers: { "Content-Type": "application/json",
-    Authorization: "Bearer " + token, ...(opciones.headers || {}) } });
-  if (ruta.endsWith("/csv") && r.ok) return r.text();
-  const datos = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(datos.error || "Algo falló");
-  return datos;
-}
-function aviso(texto, tono = "info") {
-  const b = $("aviso"); b.textContent = texto; b.setAttribute("tone", tono); b.classList.toggle("oculto", !texto);
-}
-function txt(v) { const s = document.createElement("span"); s.textContent = v == null ? "" : String(v); return s.innerHTML; }
-function badge(e) { return `<s-badge tone="${TONOS[e] || "info"}">${txt(ESTADOS[e] || e)}</s-badge>`; }
-
-function datosLote() {
-  const destinatarios = $("destinatarios").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
-    const [nombre, whatsapp, correo] = l.split(",").map((x) => (x || "").trim());
-    return { nombre, whatsapp, correo };
-  });
-  return { modo: $("modo").value, n: parseInt($("n").value, 10), total: $("total").value.trim(),
-    reparto: $("reparto").value, montos: $("montos").value.split(",").map((x) => x.trim()).filter(Boolean),
-    destinatarios, comprador: $("comprador").value.trim(), telefono_pago: $("telefono").value.trim() };
-}
-
-async function vistaPrevia() {
-  try {
-    const r = await api("/api/vista-previa", { method: "POST", body: JSON.stringify(datosLote()) });
-    const reparto = r.reparto.map((g) => txt(g.texto)).join(" + ");
-    const cobro = r.modo === "regalar" ? "Se cobra el servicio" : "Se cobran las tarjetas (a la cuenta de la tienda); el servicio queda pendiente";
-    $("resumen").innerHTML = `<strong>Lote de ${r.n} · ${mxn(r.total_tarjetas)} → ${reparto}</strong><br>` +
-      `${txt(r.texto)}<br>${cobro}: <strong>${txt(r.cobro_texto)}</strong>${r.demo ? " (modo demo: 1 centavo)" : ""}`;
-    $("resumen").classList.remove("oculto"); $("btn-cobrar").removeAttribute("disabled"); aviso("");
-  } catch (e) { $("btn-cobrar").setAttribute("disabled", ""); aviso(e.message, "critical"); }
-}
-
-async function cobrar() {
-  $("btn-cobrar").setAttribute("disabled", "");
-  try {
-    const r = await api("/api/lotes", { method: "POST", body: JSON.stringify(datosLote()) });
-    $("cobro").classList.remove("oculto"); $("qr").innerHTML = "";
-    if (r.cobro.metodo === "push") {
-      $("cobro-texto").textContent = "Te llegó una solicitud de cobro CoDi al celular. Acéptala en tu app del banco.";
-    } else {
-      $("cobro-texto").textContent = "Escanea este QR con la app de tu banco para pagar con CoDi.";
-      if (window.QRCode && r.cobro.qr) { const c = document.createElement("canvas"); $("qr").appendChild(c); QRCode.toCanvas(c, r.cobro.qr, { width: 220 }); }
-    }
-    await cargarLotes(); abrirLote(r.lote.lote_id, true);
-  } catch (e) { aviso(e.message, "critical"); $("btn-cobrar").removeAttribute("disabled"); }
-}
-
-async function cargarEstado() {
-  estado = await api("/api/estado");
-  const t = estado.tienda;
-  $("marca-nombre").value = t.nombre || ""; $("marca-logo").value = t.logo_url || ""; $("marca-color").value = t.color || "#E4572E";
-  $("pey-estado").textContent = t.pey_conectada ? "pey conectado. El comprador paga a la cuenta de tu tienda." :
-    "Para vender tarjetas, el comprador paga a la cuenta de pey de tu tienda. Conéctala aquí.";
-  const adeudo = t.adeudo || 0;
-  $("adeudo").textContent = adeudo > 0 ? `Servicio pendiente de pago: ${mxn(adeudo)}` : "Sin pagos pendientes.";
-  $("btn-servicio").classList.toggle("oculto", adeudo <= 0);
-  if (estado.demo) aviso("Modo demo: cada cobro CoDi es de 1 centavo.", "warning");
-}
-
-async function cargarLotes() {
-  const { lotes } = await api("/api/lotes");
-  $("lotes").innerHTML = lotes.length ? lotes.map((l) => `<tr><td>${txt(l.num_ref)}</td><td>${txt(l.modo)}</td>` +
-    `<td>${l.n}</td><td>${mxn(l.total)}</td><td>${badge(l.estado)}${l.alerta ? "<br><small>" + txt(l.alerta) + "</small>" : ""}</td>` +
-    `<td><s-button data-lote="${txt(l.lote_id)}">Ver</s-button></td></tr>`).join("") :
-    `<tr><td colspan="6">Todavía no hay lotes.</td></tr>`;
-  document.querySelectorAll("[data-lote]").forEach((b) => b.addEventListener("click", () => abrirLote(b.dataset.lote)));
-}
-
-async function abrirLote(loteId, seguir = false) {
-  loteAbierto = loteId; clearInterval(sondeo);
-  const pintar = async () => {
-    const r = await api(`/api/lotes/${loteId}`);
-    $("detalle").classList.remove("oculto");
-    $("detalle").setAttribute("heading", `Tarjetas del lote ${r.lote.num_ref} · ${ESTADOS[r.lote.estado] || r.lote.estado}`);
-    $("btn-reintentar").classList.toggle("oculto", r.lote.estado !== "fallo_parcial");
-    $("tarjetas").innerHTML = r.tarjetas.map((t) => {
-      const e = t.entrega || {};
-      let entrega = "";
-      if (e.lista && e.plan_b) entrega = txt(e.nota);
-      else if (e.lista) entrega = `<span class="acciones"><a class="boton wa" target="_blank" rel="noopener" href="${txt(e.whatsapp)}">WhatsApp</a>` +
-        `<a class="boton" target="_blank" rel="noopener" href="${txt(e.correo)}">Correo</a>` +
-        `<a class="boton" target="_blank" rel="noopener" href="${txt(e.url_tarjeta)}">Ver tarjeta</a></span>`;
-      const para = [t.nombre, t.whatsapp, t.correo].filter(Boolean).map(txt).join("<br>");
-      return `<tr><td>${t.indice + 1}</td><td>${mxn(t.monto)}${t.ultimos ? "<br><small>•••• " + txt(t.ultimos) + "</small>" : ""}</td>` +
-        `<td>${para || "Sin asignar"}</td><td>${badge(t.estado)}${t.error ? "<br><small>" + txt(t.error) + "</small>" : ""}</td><td>${entrega}</td></tr>`;
-    }).join("");
-    if (["emitido", "fallo_parcial"].includes(r.lote.estado)) { clearInterval(sondeo); $("cobro").classList.add("oculto"); cargarLotes(); cargarEstado(); }
-  };
-  await pintar();
-  if (seguir) sondeo = setInterval(() => pintar().catch(() => {}), 3000);
-}
-
-async function descargarCsv() {
-  const texto = await api(`/api/lotes/${loteAbierto}/csv`);
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([texto], { type: "text/csv" })); a.download = `tarjetitas-${loteAbierto}.csv`; a.click();
-}
-
-$("reparto").addEventListener("change", () => $("caja-montos").classList.toggle("oculto", $("reparto").value !== "manual"));
-["modo", "n", "total", "reparto", "montos"].forEach((id) => $(id).addEventListener("input", () => $("btn-cobrar").setAttribute("disabled", "")));
-$("btn-previa").addEventListener("click", vistaPrevia);
-$("btn-cobrar").addEventListener("click", cobrar);
-$("btn-csv").addEventListener("click", () => descargarCsv().catch((e) => aviso(e.message, "critical")));
-$("btn-reintentar").addEventListener("click", async () => {
-  try { await api(`/api/lotes/${loteAbierto}/reintentar`, { method: "POST" }); abrirLote(loteAbierto, true); } catch (e) { aviso(e.message, "critical"); }
-});
-$("btn-marca").addEventListener("click", async () => {
-  try { await api("/api/marca", { method: "POST", body: JSON.stringify({ nombre: $("marca-nombre").value,
-    logo_url: $("marca-logo").value.trim(), color: $("marca-color").value }) }); shopify.toast.show("Marca guardada"); }
-  catch (e) { aviso(e.message, "critical"); }
-});
-$("btn-pey").addEventListener("click", async () => {
-  try { const r = await api("/api/pey", { method: "POST", body: JSON.stringify({ api_key: $("pey-llave").value,
-    webhook_secret: $("pey-whsec").value, bank_account_id: $("pey-cuenta").value }) });
-    ["pey-llave", "pey-whsec", "pey-cuenta"].forEach((id) => ($(id).value = ""));
-    aviso("pey conectado. Registra este webhook en pey: " + r.webhook_url, "success"); cargarEstado(); }
-  catch (e) { aviso(e.message, "critical"); }
-});
-$("btn-servicio").addEventListener("click", async () => {
-  try { const r = await api("/api/servicio", { method: "POST", body: JSON.stringify({ telefono_pago: $("telefono").value }) });
-    $("cobro").classList.remove("oculto"); $("qr").innerHTML = "";
-    $("cobro-texto").textContent = r.metodo === "push" ? "Te llegó el cobro del servicio al celular." : "Escanea el QR para pagar el servicio.";
-    if (r.qr && window.QRCode) { const c = document.createElement("canvas"); $("qr").appendChild(c); QRCode.toCanvas(c, r.qr, { width: 220 }); } }
-  catch (e) { aviso(e.message, "critical"); }
-});
-
-cargarEstado().then(cargarLotes).catch((e) => aviso(e.message, "critical"));
+window.TARJETITAS_CONFIG = {
+  mode: "shopify",
+  apiBase: "/api",
+  giftPrefix: "/t/"
+};
 </script>
+<script src="/assets/textos.js"></script>
+<script src="/assets/panel.js"></script>
 </body>
 </html>

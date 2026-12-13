@@ -4,19 +4,26 @@ Nunca se usan flotantes para dinero. Los montos viajan como enteros en centavos.
 """
 from __future__ import annotations
 
+import re
 from decimal import Decimal, InvalidOperation
 
 # Estados del lote
 PENDIENTE_PAGO = "pendiente_pago"
+COBRO_INCIERTO = "cobro_incierto"
+RECHAZADO = "rechazado"
+EXPIRADO = "expirado"
 PAGADO = "pagado"
 EMITIENDO = "emitiendo"
 EMITIDO = "emitido"
 FALLO_PARCIAL = "fallo_parcial"
+REVISION_MANUAL = "revision_manual"
 
 # Estados de la tarjeta
 T_PENDIENTE = "pendiente"
+T_EMITIENDO = "emitiendo"
 T_EMITIDA = "emitida"
 T_FALLO = "fallo"
+T_REVISION_MANUAL = "revision_manual"
 
 MODOS = ("regalar", "vender")
 REPARTOS = ("iguales", "manual")
@@ -26,10 +33,24 @@ class ErrorValidacion(ValueError):
     """Error que se le puede mostrar a la tienda tal cual."""
 
 
+class ErrorConflicto(Exception):
+    """Conflicto de idempotencia (misma clave con distinta intención)."""
+
+
+class ErrorPolitica(Exception):
+    """Operación bloqueada por política de entorno, permisos, topes o apagado."""
+
+    def __init__(self, mensaje: str, codigo: str = "politica_bloqueada", status: int = 403):
+        super().__init__(mensaje)
+        self.codigo = codigo
+        self.status = status
+
+
 def pesos_a_centavos(texto: str | int) -> int:
-    """'500' -> 50000, '33.5' -> 3350. Rechaza más de 2 decimales y negativos."""
+    """'500' -> 50000, '33.5' -> 3350, '$1,000.00' -> 100000. Rechaza más de 2 decimales y negativos."""
+    limpio = str(texto).strip().replace("$", "").replace(",", "").replace(" ", "")
     try:
-        valor = Decimal(str(texto).strip().replace(",", ""))
+        valor = Decimal(limpio)
     except (InvalidOperation, AttributeError):
         raise ErrorValidacion(f"Monto inválido: {texto!r}") from None
     if not valor.is_finite() or valor < 0:
@@ -54,8 +75,23 @@ def centavos_a_pesos_numero(centavos: int) -> float | int:
 
 
 def formato_mxn(centavos: int) -> str:
-    entero, dec = divmod(int(centavos), 100)
-    return f"${entero:,}.{dec:02d}"
+    signo = "-" if int(centavos) < 0 else ""
+    entero, dec = divmod(abs(int(centavos)), 100)
+    return f"{signo}${entero:,}.{dec:02d}"
+
+
+def normalizar_telefono_mx(texto: str | None) -> str:
+    """Normaliza celulares mexicanos a 10 dígitos. Acepta +52, 521, espacios y guiones."""
+    digitos = re.sub(r"\D", "", str(texto or ""))
+    if not digitos:
+        return ""
+    if len(digitos) == 13 and digitos.startswith("521"):
+        digitos = digitos[3:]
+    elif len(digitos) == 12 and digitos.startswith("52"):
+        digitos = digitos[2:]
+    if len(digitos) != 10:
+        raise ErrorValidacion("El celular mexicano debe tener 10 dígitos (puedes incluir +52)")
+    return digitos
 
 
 def repartir_iguales(total_centavos: int, n: int) -> list[int]:
@@ -74,6 +110,8 @@ def calcular_montos(
     *,
     max_tarjetas: int = 100,
     min_centavos: int = 100,
+    tope_tarjeta_centavos: int | None = None,
+    tope_lote_centavos: int | None = None,
 ) -> list[int]:
     if reparto not in REPARTOS:
         raise ErrorValidacion("El reparto debe ser 'iguales' o 'manual'")
@@ -81,6 +119,10 @@ def calcular_montos(
         raise ErrorValidacion(f"El lote debe tener entre 1 y {max_tarjetas} tarjetas")
     if not isinstance(total_centavos, int) or total_centavos <= 0:
         raise ErrorValidacion("El total debe ser mayor que cero")
+    if tope_lote_centavos is not None and total_centavos > tope_lote_centavos:
+        raise ErrorValidacion(
+            f"El total del lote ({formato_mxn(total_centavos)}) supera el tope permitido de {formato_mxn(tope_lote_centavos)}"
+        )
 
     if reparto == "iguales":
         montos = repartir_iguales(total_centavos, n)
@@ -102,6 +144,13 @@ def calcular_montos(
             f"Cada tarjeta debe valer al menos {formato_mxn(min_centavos)}; "
             f"una quedaría de {formato_mxn(menor)}"
         )
+    if tope_tarjeta_centavos is not None:
+        mayor = max(montos)
+        if mayor > tope_tarjeta_centavos:
+            raise ErrorValidacion(
+                f"Cada tarjeta puede valer como máximo {formato_mxn(tope_tarjeta_centavos)}; "
+                f"una quedaría de {formato_mxn(mayor)}"
+            )
     return montos
 
 
@@ -109,18 +158,15 @@ def tarifa_total(n: int, tarifa_por_tarjeta: int) -> int:
     return int(n) * int(tarifa_por_tarjeta)
 
 
-def monto_a_cobrar(modo: str, total_centavos: int, tarifa_centavos: int, demo: bool) -> int:
+def monto_a_cobrar(modo: str, total_centavos: int, tarifa_centavos: int) -> int:
     """Lo que se cobra por CoDi para emitir el lote.
 
-    - regalar: la tienda paga solo el servicio, a la cuenta de pey de Tarjetitas.
-    - vender: quien compra paga el valor de las tarjetas, a la cuenta de pey de la tienda.
-      La tarifa se anota como adeudo de la tienda y se cobra aparte.
-    En DEMO_CENT_MODE todo cobro es de 1 centavo.
+    - regalar: la tienda respalda el saldo de las tarjetas y paga a Tarjetitas la tarifa de emisión.
+    - vender (deshabilitado en esta versión por defecto): quien compra paga el valor de las tarjetas.
+    No existe un modo de 1 centavo que emita saldo real completo.
     """
     if modo not in MODOS:
         raise ErrorValidacion("El modo debe ser 'regalar' o 'vender'")
-    if demo:
-        return 1
     return tarifa_centavos if modo == "regalar" else total_centavos
 
 
@@ -137,12 +183,22 @@ def agrupar(montos: list[int]) -> list[tuple[int, int]]:
 
 def resumen(modo: str, montos: list[int], tarifa_centavos: int) -> dict:
     total = sum(montos)
+    cobro = monto_a_cobrar(modo, total, tarifa_centavos)
     return {
         "modo": modo,
         "n": len(montos),
         "total_tarjetas": total,
+        "saldo_tarjetas": total,
+        "saldo_tarjetas_texto": formato_mxn(total),
         "tarifa": tarifa_centavos,
-        "texto": f"Tarjetas {formato_mxn(total)} + servicio {formato_mxn(tarifa_centavos)}",
+        "tarifa_texto": formato_mxn(tarifa_centavos),
+        "cobro": cobro,
+        "cobro_texto": formato_mxn(cobro),
+        "texto": (
+            f"Saldo en tarjetas {formato_mxn(total)} (respaldado por tu tienda) · "
+            f"Tarifa Tarjetitas {formato_mxn(tarifa_centavos)} · "
+            f"Cargo CoDi {formato_mxn(cobro)}"
+        ),
         "reparto": [
             {"cantidad": c, "monto": m, "texto": f"{c} × {formato_mxn(m)}"} for c, m in agrupar(montos)
         ],

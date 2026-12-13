@@ -1,17 +1,24 @@
-"""Emisión de una tarjeta en la tienda, detrás de una interfaz para poder cambiar al plan B.
+"""Emisión de una tarjeta nativa en Shopify vía `giftCardCreate`.
 
-- giftcard_api: giftCardCreate con nuestro código derivado. Si Shopify dice que el código ya
-  existe (un reintento de algo que sí se creó), se busca esa tarjeta y se devuelve.
-- orden_borrador (plan B, sin probar): orden borrador de un producto tarjeta de regalo marcada
-  como pagada; Shopify genera el código y lo manda por su correo a la dirección de la orden.
+- giftcard_api (único camino activo por defecto): `giftCardCreate` con código derivado por HMAC.
+  Si Shopify reporta código repetido (o se perdió la respuesta previa), concilia buscando la
+  tarjeta existente por identidad inequívoca (nota exacta del lote+índice, últimos 4 dígitos,
+  importe exacto en centavos y moneda). Si hay ambigüedad o discrepancia, NO regenera otro
+  código y lanza `ErrorReconciliacionAmbigua` para revisión manual.
+- orden_borrador (código independiente deshabilitado en servidor salvo PLAN_B_HABILITADO=1):
+  nunca se usa para simular emisión ni marcar pedidos pagados en el recorrido principal.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Protocol
 
-from .dominio import centavos_a_texto
+from .dominio import centavos_a_texto, pesos_a_centavos
 from .shopify import AdminGraphQL, ErrorShopify
+
+
+class ErrorReconciliacionAmbigua(ErrorShopify):
+    """El código ya existía o la conciliación no es inequívoca; requiere revisión manual."""
 
 
 @dataclass
@@ -43,7 +50,7 @@ class Emisor(Protocol):
 MUT_GIFT_CARD = """
 mutation crear($input: GiftCardCreateInput!) {
   giftCardCreate(input: $input) {
-    giftCard { id lastCharacters note initialValue { amount } }
+    giftCard { id lastCharacters note initialValue { amount currencyCode } }
     userErrors { field code message }
   }
 }
@@ -51,7 +58,17 @@ mutation crear($input: GiftCardCreateInput!) {
 
 Q_BUSCAR = """
 query buscar($q: String!) {
-  giftCards(first: 5, query: $q) { nodes { id lastCharacters note initialValue { amount } } }
+  giftCards(first: 20, query: $q, sortKey: CREATED_AT, reverse: true) {
+    nodes { id lastCharacters note initialValue { amount currencyCode } }
+  }
+}
+"""
+
+Q_RECIENTES = """
+query recientes {
+  giftCards(first: 25, sortKey: CREATED_AT, reverse: true) {
+    nodes { id lastCharacters note initialValue { amount currencyCode } }
+  }
 }
 """
 
@@ -62,6 +79,27 @@ def _es_codigo_repetido(errores: list[dict]) -> bool:
         if "taken" in texto or "already" in texto or "ya existe" in texto:
             return True
     return False
+
+
+def _coincide_tarjeta_exacta(nodo: dict, t: TarjetaAEmitir) -> bool:
+    if nodo.get("note") != t.nota:
+        return False
+    ult = str(nodo.get("lastCharacters") or "").upper()
+    if ult != t.codigo[-4:].upper():
+        return False
+    val = nodo.get("initialValue") or {}
+    if val:
+        amount = val.get("amount")
+        currency = str(val.get("currencyCode") or "").upper()
+        if amount is not None:
+            try:
+                if pesos_a_centavos(str(amount)) != t.monto_centavos:
+                    return False
+            except Exception:  # noqa: BLE001
+                return False
+        if currency and currency != t.moneda.upper():
+            return False
+    return True
 
 
 class EmisorGiftCardApi:
@@ -86,11 +124,26 @@ class EmisorGiftCardApi:
         return ResultadoEmision(tarjeta["id"], tarjeta.get("lastCharacters") or t.codigo[-4:])
 
     def _recuperar(self, t: TarjetaAEmitir) -> ResultadoEmision:
-        datos = self.admin.ejecutar(Q_BUSCAR, {"q": t.codigo})
-        for nodo in ((datos.get("giftCards") or {}).get("nodes") or []):
-            if nodo.get("note") == t.nota and (nodo.get("lastCharacters") or "").upper() == t.codigo[-4:]:
-                return ResultadoEmision(nodo["id"], nodo["lastCharacters"], recuperada=True)
-        raise ErrorShopify("el código ya existe en la tienda pero no se encontró la tarjeta de este lote")
+        # Shopify no indexa el código completo (no lo almacena en claro); busca por los últimos 4 caracteres.
+        datos = self.admin.ejecutar(Q_BUSCAR, {"q": t.codigo[-4:].lower()})
+        nodos = (datos.get("giftCards") or {}).get("nodes") or []
+        if not nodos:
+            # El índice de búsqueda de Shopify es eventualmente consistente justo tras giftCardCreate;
+            # consultamos las tarjetas más recientes sin filtro `query` y validamos identidad exacta.
+            recientes = self.admin.ejecutar(Q_RECIENTES)
+            nodos = (recientes.get("giftCards") or {}).get("nodes") or []
+        coincidencias = [n for n in nodos if _coincide_tarjeta_exacta(n, t)]
+        if len(coincidencias) == 1:
+            nodo = coincidencias[0]
+            return ResultadoEmision(nodo["id"], nodo.get("lastCharacters") or t.codigo[-4:], recuperada=True)
+        if len(coincidencias) > 1:
+            raise ErrorReconciliacionAmbigua(
+                "Se encontraron múltiples tarjetas candidatas para este índice; se requiere revisión manual."
+            )
+        raise ErrorReconciliacionAmbigua(
+            "El código ya existe en Shopify pero no coincide de forma inequívoca con el lote, importe y moneda; "
+            "no se regeneró un nuevo código (revisión manual)."
+        )
 
 
 MUT_BORRADOR = """
@@ -111,7 +164,7 @@ query existe($q: String!) { draftOrders(first: 1, query: $q) { nodes { id status
 
 
 class EmisorOrdenBorrador:
-    """Plan B. Necesita el id de la variante de un producto tarjeta de regalo de la tienda."""
+    """Código independiente deshabilitado por defecto (requiere PLAN_B_HABILITADO=1)."""
 
     def __init__(self, admin: AdminGraphQL, variante_id: str):
         if not variante_id:
@@ -150,9 +203,11 @@ class EmisorOrdenBorrador:
         return ResultadoEmision(orden.get("id", borrador_id), "", codigo_lo_genera_shopify=True)
 
 
-def crear_emisor(tipo: str, admin: AdminGraphQL, variante_id: str | None = None) -> Emisor:
+def crear_emisor(tipo: str, admin: AdminGraphQL, variante_id: str | None = None, *, plan_b_habilitado: bool = False) -> Emisor:
     if tipo == "giftcard_api":
         return EmisorGiftCardApi(admin)
     if tipo == "orden_borrador":
+        if not plan_b_habilitado:
+            raise ErrorShopify("El emisor por orden borrador está deshabilitado en esta versión.")
         return EmisorOrdenBorrador(admin, variante_id or "")
     raise ValueError(f"EMISOR desconocido: {tipo}")

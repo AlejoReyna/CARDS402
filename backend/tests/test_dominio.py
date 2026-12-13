@@ -27,9 +27,13 @@ def test_n_fuera_de_rango(n):
         d.calcular_montos(50000, n, "iguales")
 
 
-def test_minimo_por_tarjeta():
+def test_minimo_y_topes_por_tarjeta_y_lote():
     with pytest.raises(d.ErrorValidacion, match="al menos"):
         d.calcular_montos(300, 4, "iguales")
+    with pytest.raises(d.ErrorValidacion, match="máximo"):
+        d.calcular_montos(60000, 1, "iguales", tope_tarjeta_centavos=50000)
+    with pytest.raises(d.ErrorValidacion, match="tope permitido"):
+        d.calcular_montos(150000, 5, "iguales", tope_lote_centavos=100000)
 
 
 def test_total_cero_y_reparto_desconocido():
@@ -39,7 +43,7 @@ def test_total_cero_y_reparto_desconocido():
         d.calcular_montos(100, 1, "vaquita")
 
 
-@pytest.mark.parametrize("texto,centavos", [("500", 50000), ("33.34", 3334), ("0.5", 50), ("1,000", 100000), (7, 700)])
+@pytest.mark.parametrize("texto,centavos", [("500", 50000), ("33.34", 3334), ("0.5", 50), ("$1,000", 100000), (7, 700)])
 def test_pesos_a_centavos(texto, centavos):
     assert d.pesos_a_centavos(texto) == centavos
 
@@ -50,6 +54,22 @@ def test_pesos_invalidos(texto):
         d.pesos_a_centavos(texto)
 
 
+@pytest.mark.parametrize("raw,esperado", [
+    ("8112345678", "8112345678"),
+    ("81 1234-5678", "8112345678"),
+    ("+52 81 1234 5678", "8112345678"),
+    ("5218112345678", "8112345678"),
+    ("", ""),
+])
+def test_normalizar_telefono_mx(raw, esperado):
+    assert d.normalizar_telefono_mx(raw) == esperado
+
+
+def test_normalizar_telefono_mx_invalido():
+    with pytest.raises(d.ErrorValidacion):
+        d.normalizar_telefono_mx("12345")
+
+
 def test_texto_y_numero_para_pey():
     assert d.centavos_a_texto(3334) == "33.34"
     assert d.centavos_a_texto(5) == "0.05"
@@ -58,13 +78,17 @@ def test_texto_y_numero_para_pey():
     assert d.formato_mxn(123456) == "$1,234.56"
 
 
-def test_monto_a_cobrar():
-    assert d.monto_a_cobrar("regalar", 50000, 15000, demo=False) == 15000
-    assert d.monto_a_cobrar("vender", 50000, 15000, demo=False) == 50000
-    assert d.monto_a_cobrar("vender", 50000, 15000, demo=True) == 1
+def test_monto_a_cobrar_sin_modo_un_centavo():
+    assert d.monto_a_cobrar("regalar", 10000, 4500) == 4500
+    assert d.monto_a_cobrar("vender", 50000, 15000) == 50000
 
 
-def test_resumen_agrupa_el_reparto():
-    r = d.resumen("vender", [10000, 10000] + [5000] * 6, 12000)
-    assert r["texto"] == "Tarjetas $500.00 + servicio $120.00"
-    assert [g["texto"] for g in r["reparto"]] == ["2 × $100.00", "6 × $50.00"]
+def test_resumen_separa_saldo_tarifa_y_cargo_codi():
+    r = d.resumen("regalar", [3334, 3333, 3333], 4500)
+    assert r["saldo_tarjetas"] == 10000
+    assert r["tarifa"] == 4500
+    assert r["cobro"] == 4500
+    assert "Saldo en tarjetas $100.00" in r["texto"]
+    assert "Tarifa Tarjetitas $45.00" in r["texto"]
+    assert "Cargo CoDi $45.00" in r["texto"]
+    assert [g["texto"] for g in r["reparto"]] == ["1 × $33.34", "2 × $33.33"]
