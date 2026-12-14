@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "tarjetitas-disenador": {
+      "command": "backend/.venv/bin/python",
+      "args": ["-m", "tarjetitas.mcp_disenador"],
+      "cwd": ".",
+      "env": {
+        "PYTHONPATH": "backend/src",
+        "TARJETITAS_MCP_ENTORNO": "demo"
+      }
+    }
+  }
+}
