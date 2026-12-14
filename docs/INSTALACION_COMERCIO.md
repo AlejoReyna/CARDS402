@@ -27,13 +27,18 @@ Cada comercio se da de alta **a mano**. No hay autoservicio.
 | Tienda de **otra organización** (un cliente tercero) | **No sin trabajo previo** (ver abajo). No se ha probado |
 | Muchos comercios que se instalen solos | No. Requiere app pública revisada por Shopify |
 
-Pendientes antes de vender a terceros:
+Pendientes antes de vender a terceros (fuera de tu organización):
 
 1. **IP fija de salida.** Shopify exige una [lista de IPs permitidas](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist) para apps custom instaladas fuera de tu organización (apps creadas desde el 20 nov 2026; todas desde el 1 ene 2027). El stack actual no tiene VPC ni NAT con IP elástica.
 2. **Una app custom por comercio**, con [distribución personalizada](https://shopify.dev/docs/apps/launch/distribution) (una tienda, o varias de una misma organización Plus). La elección no se puede cambiar.
-3. **Operadores globales.** `OPERADORES_AUTORIZADOS` es una sola lista para todo el stack, no por tienda.
-4. **MCP Diseñador:** con varias tiendas opera sobre la primera de `TIENDAS_AUTORIZADAS`.
-5. Para escalar sin alta manual: [distribución pública](https://shopify.dev/docs/apps/launch/distribution) (App Store).
+3. Para escalar sin alta manual: [distribución pública](https://shopify.dev/docs/apps/launch/distribution) (App Store).
+
+Ya implementado en el backend (alta asistida en DynamoDB):
+
+- **Registro por comercio en DynamoDB (`COMERCIO#<tienda>`):** dominio canónico, `client_id`, `estado` (`activo`/`suspendido`), `operadores` aislados por tienda, `topes` (`tarjeta`, `lote`, `acumulado`), `cobro_habilitado` y `emision_habilitada`.
+- **Interruptores globales siguen mandando:** un comercio solo cobra o emite si lo permiten el interruptor global (`OPERACION_REAL_HABILITADA`, `COBRO_REAL_HABILITADO`, `EMISION_REAL_HABILITADA`, `PILOTO_HABILITADO`, `APAGADO_EMERGENCIA=0`) **y** su propio registro (`estado=activo`, `cobro_habilitado`, `emision_habilitada`), y sus topes efectivos quedan acotados por los topes globales.
+- **Compatibilidad sin migrar:** mientras un comercio no tenga registro `COMERCIO#` en DynamoDB (por ejemplo Monetta antes de migrarlo), el backend sigue respetando `TIENDAS_AUTORIZADAS` y `OPERADORES_AUTORIZADOS`.
+- **MCP Diseñador multi-comercio:** valida cada tienda contra `COMERCIO#<tienda>` en DynamoDB (o `TIENDAS_AUTORIZADAS` si aún no se migra) sin fijarse únicamente a la primera tienda.
 
 ---
 
@@ -73,26 +78,41 @@ Copia `shopify-app/shopify.app.monetta.toml.template` a `shopify-app/shopify.app
 cd shopify-app && shopify app deploy --config <comercio> --allow-updates
 ```
 
-### 4. Desplegar el backend con la tienda autorizada
+### 4. Dar de alta el comercio en DynamoDB (un comando, sin redesplegar)
+
+Si el stack ya está desplegado en `produccion`, registra el comercio directamente en DynamoDB (arranca con cobro y emisión en `0` por seguridad):
 
 ```bash
-MCP_HTTP_TOKEN="$(cat .tarjetitas-local/mcp-produccion-http-token)" \
-TIENDAS_AUTORIZADAS="tienda-uno.myshopify.com,tienda-nueva.myshopify.com" \
-OPERADORES_AUTORIZADOS="<sub ya autorizados, o vacío si es el primero>" \
-CDK_DEFAULT_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2 \
-make deploy-produccion-instalacion
+make comercio-alta \
+  ENTORNO=produccion \
+  TIENDA=tienda-nueva.myshopify.com \
+  CLIENT_ID=<client_id> \
+  NOMBRE="Tienda Nueva"
 ```
 
-- Las listas **reemplazan** a las anteriores. Incluye siempre todos los comercios activos.
-- El despliegue devuelve a `0` cualquier opción que no se pase (cobro, emisión, piloto). Si hay un piloto activo, usa el comando completo de [DESPLIEGUE.md](./DESPLIEGUE.md).
-- No edites variables a mano en la consola de Lambda: el siguiente despliegue las pisa.
-- El token MCP se guarda una vez en `.tarjetitas-local/` (permisos `0600`).
+Equivalente directo con opciones de topes e interruptores:
 
-La primera vez en un entorno nuevo, genera antes ese token:
+```bash
+backend/.venv/bin/python scripts/comercios.py alta \
+  --entorno produccion \
+  --tienda tienda-nueva.myshopify.com \
+  --client-id <client_id> \
+  --nombre "Tienda Nueva" \
+  --tope-tarjeta 50000 \
+  --tope-lote 100000 \
+  --tope-acumulado 200000 \
+  --cobro 0 \
+  --emision 0
+```
+
+- Este paso **no** toca `TIENDAS_AUTORIZADAS` ni `OPERADORES_AUTORIZADOS` y **no** bloquea comercios aún no migrados (como Monetta).
+- Solo la primera vez en un entorno AWS nuevo, despliega el stack base con `make deploy-produccion-instalacion` (y genera antes `.tarjetitas-local/mcp-produccion-http-token` con permisos `0600`):
 
 ```bash
 mkdir -p .tarjetitas-local && (umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > .tarjetitas-local/mcp-produccion-http-token)
 ```
+
+- No edites variables a mano en la consola de Lambda: el siguiente despliegue de CDK las pisa.
 
 ### 5. Instalar en la tienda
 
@@ -102,16 +122,27 @@ mkdir -p .tarjetitas-local && (umask 077; python3 -c 'import secrets; print(secr
 
 Instala y acepta permisos **el dueño o un administrador autorizado**.
 
-### 6. Autorizar al operador
+### 6. Autorizar al operador (sin DevTools)
 
-1. El operador abre la app en su admin. Es normal ver «No hay operadores autorizados».
-2. DevTools → Console → cambiar el contexto de `top` a `app-iframe` (el de `execute-api…`).
-3. Ejecutar y copiar **solo el número**:
-   ```js
-   JSON.parse(atob((await shopify.idToken()).split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).sub
+1. El operador abre la app en su admin de Shopify. El servidor valida el token firmado de Shopify, registra automáticamente la solicitud pendiente y muestra en pantalla un código corto (ej. `OP-4F9A2C`).
+2. Consulta solicitudes pendientes (opcional si hay varias):
+   ```bash
+   make comercio-solicitudes ENTORNO=produccion TIENDA=tienda-nueva.myshopify.com
    ```
-4. Repetir el paso 4 con ese número en `OPERADORES_AUTORIZADOS`.
-5. Recargar la app.
+3. Aprueba al operador sin redesplegar ni usar DevTools:
+   ```bash
+   # Si solo hay una solicitud pendiente para esa tienda:
+   make comercio-aprobar-operador ENTORNO=produccion TIENDA=tienda-nueva.myshopify.com
+
+   # O indicando el código mostrado en pantalla:
+   make comercio-aprobar-operador ENTORNO=produccion TIENDA=tienda-nueva.myshopify.com CODIGO=OP-4F9A2C
+   ```
+4. El operador recarga la app en Shopify Admin. Su acceso queda aislado únicamente a esa tienda.
+5. Para revocar un operador de esa tienda:
+   ```bash
+   backend/.venv/bin/python scripts/comercios.py revocar-operador \
+     --entorno produccion --tienda tienda-nueva.myshopify.com --sub <sub_operador>
+   ```
 
 ### 7. Marca
 
@@ -135,7 +166,7 @@ backend/.venv/bin/python scripts/sembrar_marca_tienda.py \
 
 ### 9. Piloto con dinero real (posterior)
 
-Solo con autorización escrita del comercio. Ver [DESPLIEGUE.md](./DESPLIEGUE.md) y [MONETTA.md](./MONETTA.md).
+Solo con autorización escrita del comercio. Recuerda que **mandan los interruptores globales y los del comercio**: deben estar habilitados tanto en el entorno ([DESPLIEGUE.md](./DESPLIEGUE.md)) como en el registro de esa tienda (`--cobro 1 --emision 1` con `scripts/comercios.py configurar`). Ver también [MONETTA.md](./MONETTA.md).
 
 ---
 
@@ -143,8 +174,9 @@ Solo con autorización escrita del comercio. Ver [DESPLIEGUE.md](./DESPLIEGUE.md
 
 | Se ve | Causa | Solución |
 |-------|-------|----------|
-| «La tienda X no está autorizada en este entorno» | El dominio autorizado no es el canónico | Usa exactamente `X` en `TIENDAS_AUTORIZADAS` y redespliega |
-| «No hay operadores autorizados…» o «El operador autenticado no está autorizado…» | Falta el `sub` | Paso 6 |
+| «La tienda X no está autorizada en este entorno» | El dominio no es el canónico, el comercio está suspendido o falta su alta en DynamoDB | Usa exactamente `X` (`myshopify_domain`) en `make comercio-alta` (o `TIENDAS_AUTORIZADAS` si aún no se migra) |
+| «La app (…) no está autorizada para el comercio X» | El `client_id` del registro no coincide con la app instalada | Verifica `client_id` en `scripts/comercios.py configurar` |
+| «No hay operadores autorizados…» o «El operador autenticado no está autorizado…» | Falta aprobar la solicitud del operador para esa tienda | Paso 6 (`make comercio-aprobar-operador`) |
 | «This store will be right back» en el Dev Dashboard | La ruta no existe (404) | Entra desde <https://dev.shopify.com/dashboard> navegando por los menús |
 | `invalid_link` con un enlace `install_custom_app` armado a mano | El enlace no lo generó Shopify | Paso 5 |
 | Error del token de sesión tras agregar un secreto | La Lambda aún tiene el secreto anterior en memoria | Redespliega cambiando la configuración (paso 4) |
@@ -168,9 +200,9 @@ A partir de la marca guardada (o borrador MCP pendiente):
 - [ ] Dominio canónico tomado de `meta.json`
 - [ ] `apps.{client_id}` en Secrets Manager
 - [ ] `shopify app deploy` con `application_url` = `{ApiUrl}/app/{client_id}`
-- [ ] `TIENDAS_AUTORIZADAS` incluye este y todos los comercios activos
+- [ ] Registro `COMERCIO#<tienda>` creado con `make comercio-alta` (o incluido en `TIENDAS_AUTORIZADAS` si no se migra)
 - [ ] Instalación aceptada por el dueño o administrador
-- [ ] `sub` del operador autorizado
+- [ ] Operador aprobado para esa tienda con `make comercio-aprobar-operador` (sin DevTools)
 - [ ] Marca guardada
 - [ ] Confirmar con el comercio: **cero cambios en catálogo**
 
