@@ -389,7 +389,7 @@
 
   function _mostrarLogoCabecera(url, nombreFallback) {
     const img = $("app-mark-logo");
-    const iniciales = $("app-mark-iniciales");
+    const marcaIniciales = $("app-mark-iniciales");
     const mark = $("app-mark");
     if (!mark) return;
     const mostrarIniciales = () => {
@@ -397,9 +397,9 @@
         img.classList.add("oculto");
         img.removeAttribute("src");
       }
-      if (iniciales) {
-        iniciales.textContent = iniciales(nombreFallback || "TT");
-        iniciales.classList.remove("oculto");
+      if (marcaIniciales) {
+        marcaIniciales.textContent = iniciales(nombreFallback || "TT");
+        marcaIniciales.classList.remove("oculto");
       }
       mark.style.background = "var(--tt-brand)";
     };
@@ -409,7 +409,7 @@
     }
     img.onload = () => {
       img.classList.remove("oculto");
-      if (iniciales) iniciales.classList.add("oculto");
+      if (marcaIniciales) marcaIniciales.classList.add("oculto");
       mark.style.background = "transparent";
     };
     img.onerror = () => mostrarIniciales();
