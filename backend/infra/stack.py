@@ -1,4 +1,4 @@
-"""Stack de Tarjetitas: HTTP API + 4 Lambdas en Python 3.12 + DynamoDB de tabla única + Secrets Manager.
+"""Stack de Tarjetitas: HTTP API + Lambdas en Python 3.12 + DynamoDB de tabla única + Secrets Manager.
 
 Entornos separados (`simulacion`, `staging`, `produccion`) en recursos, llaves, datos y permisos.
 Por defecto NINGÚN entorno habilita cobro real ni emisión de valor real.
@@ -18,7 +18,9 @@ from aws_cdk import aws_logs as logs
 from aws_cdk import aws_secretsmanager as sm
 from constructs import Construct
 
-SRC = str(Path(__file__).resolve().parent.parent / "src")
+SRC = Path(__file__).resolve().parent.parent / "src"
+BUILD_MCP = Path(__file__).resolve().parent.parent / "build" / "mcp-lambda"
+SRC_STR = str(SRC)
 ENTORNOS_VALIDOS = ("simulacion", "staging", "produccion")
 
 
@@ -56,6 +58,7 @@ class TarjetitasStack(Stack):
         modo_vender = str(ctx("modo_vender_habilitado") or "0")
         qr_habilitado = str(ctx("qr_habilitado") or "0")
         demo_habilitado = "1" if entorno_nombre == "simulacion" else "0"
+        mcp_http_token = str(ctx("mcp_http_token") or "").strip()
 
         prefijo_tienda = f"tarjetitas/{entorno_nombre}/tienda/"
         nombre_secreto_app = f"tarjetitas/{entorno_nombre}/app"
@@ -71,6 +74,7 @@ class TarjetitasStack(Stack):
             point_in_time_recovery_specification=ddb.PointInTimeRecoverySpecification(
                 point_in_time_recovery_enabled=True
             ),
+            time_to_live_attribute="ttl",
             removal_policy=politica_retencion,
         )
         tabla.add_global_secondary_index(
@@ -103,7 +107,15 @@ class TarjetitasStack(Stack):
             arn_format=ArnFormat.COLON_RESOURCE_NAME,
         )
 
-        codigo = lambda_.Code.from_asset(SRC, exclude=["**/__pycache__", "**/*.pyc"])
+        codigo = lambda_.Code.from_asset(SRC_STR, exclude=["**/__pycache__", "**/*.pyc"])
+        if not (BUILD_MCP / "tarjetitas" / "handlers" / "mcp_disenador.py").is_file():
+            raise FileNotFoundError(
+                "Falta el bundle de la Lambda MCP. Ejecuta: scripts/bundle_mcp_lambda.sh (o make bundle-mcp-lambda)"
+            )
+        codigo_mcp = lambda_.Code.from_asset(
+            str(BUILD_MCP),
+            exclude=["**/__pycache__", "**/*.pyc"],
+        )
         entorno = {
             "ENTORNO": entorno_nombre,
             "TABLE_NAME": tabla.table_name,
@@ -158,11 +170,36 @@ class TarjetitasStack(Stack):
         app = funcion("App", "tarjetitas.handlers.app.handler", 20)
         webhook = funcion("PeyWebhook", "tarjetitas.handlers.pey_webhook.handler", 15)
         pagina = funcion("Tarjeta", "tarjetitas.handlers.tarjeta.handler", 5, 128)
+        mcp_disenador = lambda_.Function(
+            self,
+            "McpDisenador",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="tarjetitas.handlers.mcp_disenador.handler",
+            code=codigo_mcp,
+            timeout=Duration.seconds(60),
+            memory_size=512,
+            environment={
+                **entorno,
+                "TARJETITAS_MCP_ALMACEN": "aws",
+                "TARJETITAS_MCP_IMAGEN": "0",
+                "TARJETITAS_MCP_VISTA_PREVIA": "0",
+                "MCP_HTTP_TOKEN": mcp_http_token,
+            },
+            log_group=logs.LogGroup(
+                self,
+                "LogsMcpDisenador",
+                retention=logs.RetentionDays.TWO_WEEKS,
+                removal_policy=RemovalPolicy.DESTROY,
+            ),
+        )
 
         tabla.grant_read_write_data(emisor)
         tabla.grant_read_write_data(app)
         tabla.grant_read_write_data(webhook)
         tabla.grant_read_write_data(pagina)
+        tabla.grant_read_write_data(mcp_disenador)
+        secreto.grant_read(mcp_disenador)
 
         for f in (app, webhook):
             f.add_environment("EMISOR_FUNCTION_NAME", emisor.function_name)
@@ -192,6 +229,11 @@ class TarjetitasStack(Stack):
             ("POST", "/webhooks/pey/{cuenta}", webhook),
             ("GET", "/t/{token}", pagina),
             ("POST", "/t/{token}/revelar", pagina),
+            ("GET", "/activos/{activo_id}", pagina),
+            ("GET", "/mcp", mcp_disenador),
+            ("POST", "/mcp", mcp_disenador),
+            ("DELETE", "/mcp", mcp_disenador),
+            ("GET", "/health/mcp", mcp_disenador),
         ]
         if demo_habilitado == "1":
             rutas.extend([
@@ -219,6 +261,12 @@ class TarjetitasStack(Stack):
         CfnOutput(self, "WebhookShopifyUninstalled", value=api.api_endpoint + "/webhooks/shopify/uninstalled")
         CfnOutput(self, "NombreSecretoApp", value=secreto.secret_name)
         CfnOutput(self, "NombreTabla", value=tabla.table_name)
+        CfnOutput(
+            self,
+            "McpUrl",
+            value=api.api_endpoint + "/mcp",
+            description="MCP Diseñador (Streamable HTTP); Authorization: Bearer + MCP_HTTP_TOKEN",
+        )
         if demo_habilitado == "1":
             CfnOutput(self, "DemoUrl", value=api.api_endpoint + "/demo",
                       description="Demo interactiva pública para el jurado (sin invitación ni dinero real)")

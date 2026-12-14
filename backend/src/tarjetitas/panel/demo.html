@@ -59,18 +59,18 @@
     <div class="tt-container">
 
       <div class="tt-page-header">
-        <div class="tt-title-group">
-          <div class="tt-app-mark" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="6" width="20" height="13" rx="3"></rect>
-              <path d="M2 11h20"></path>
-              <path d="M12 6v13"></path>
-            </svg>
+        <div class="tt-title-group tt-header-cards402">
+          <div class="tt-app-mark" id="app-mark">
+            <img id="app-mark-logo" class="tt-app-mark-img oculto" alt="">
+            <span id="app-mark-iniciales" class="tt-app-mark-iniciales oculto" aria-hidden="true"></span>
           </div>
-          <div>
-            <h1 id="titulo-app">Tarjetitas</h1>
-            <p id="subtitulo-app" class="tt-page-subtitle"></p>
-          </div>
+          <p class="tt-product-lockup">
+            <span class="tt-header-divider" aria-hidden="true"></span>
+            <span class="tt-header-pipe" aria-hidden="true">|</span>
+            <span id="producto-nombre" class="tt-product-name">CARDS402</span>
+          </p>
+          <h1 id="titulo-app" class="oculto">CARDS402</h1>
+          <p id="subtitulo-app" class="tt-page-subtitle oculto"></p>
         </div>
         <div class="tt-header-meta">
           <span class="tt-badge info">Regalar · Push CoDi · giftCardCreate</span>
@@ -135,6 +135,11 @@
         <div id="errores-filas" class="tt-row-errors oculto" role="alert"></div>
 
         <div class="tt-actions">
+          <a id="btn-disenar-tarjeta" class="tt-btn" href="#editor-tarjeta">
+            <canvas id="diseno-miniatura" width="96" height="60" aria-hidden="true"></canvas>
+            <span>Diseñar tarjeta</span>
+            <span id="diseno-acceso-estado" class="tt-hint" style="margin:0"></span>
+          </a>
           <button id="btn-previa" class="tt-btn" type="button">Ver reparto y tarifa</button>
           <button id="btn-cobrar" class="tt-btn primary" type="button" disabled>Simular cobro CoDi</button>
         </div>
@@ -295,50 +300,114 @@
         </div>
       </section>
 
-      <section class="tt-card" aria-labelledby="h-marca">
+      <section id="editor-tarjeta" class="tt-card" aria-labelledby="h-diseno">
         <div class="tt-card-head">
           <div>
-            <h2 id="h-marca">Personalización de la tarjeta</h2>
-            <p class="tt-card-sub">Cambia el nombre o el color y previsualiza el regalo al instante antes de guardar.</p>
+            <h2 id="h-diseno">Diseñar tarjeta</h2>
+            <p class="tt-card-sub">La marca de tu tienda es la base de cada lote. Puedes personalizar cada lote sin cambiarla; un lote ya creado nunca se actualiza desde aquí.</p>
           </div>
+          <span id="diseno-estado-lote" class="tt-badge info">Este lote usará la marca guardada</span>
         </div>
-        <div class="tt-brand-grid">
-          <div>
-            <div class="tt-form-grid-3">
-              <div class="tt-field">
-                <label for="marca-nombre">Nombre de la tienda</label>
-                <input id="marca-nombre" value="Café Nube" maxlength="60">
+        <div class="tt-editor-grid">
+          <div class="tt-editor-controls" id="diseno-controles">
+            <a class="tt-btn sm tt-solo-movil" href="#diseno-vista">Ver vista previa</a>
+            <div class="tt-field">
+              <label for="marca-nombre">Nombre visible de la tienda</label>
+              <input id="marca-nombre" maxlength="60" value="Café Nube" autocomplete="off">
+              <div class="tt-hint">Es el nombre que ve tu cliente; tu dominio de Shopify no cambia.</div>
+            </div>
+            <div class="tt-field">
+              <span class="tt-field-label" id="lbl-logo">Logo (opcional)</span>
+              <div class="tt-actions" style="margin-top:0">
+                <input type="file" id="archivo-logo" accept="image/png,image/jpeg,image/webp" hidden>
+                <button id="btn-subir-logo" class="tt-btn sm" type="button">Subir logo</button>
+                <button id="btn-extraer-paleta" class="tt-btn sm" type="button" hidden>Extraer paleta del logo</button>
+                <button id="btn-quitar-logo" class="tt-btn sm" type="button" hidden>Quitar logo</button>
               </div>
-              <div class="tt-field">
-                <label for="marca-color">Color de la tarjeta</label>
-                <input id="marca-color" type="color" value="#C84B31">
+              <div id="logo-base-wrap" class="tt-field" hidden>
+                <label for="logo-base">Base del logo</label>
+                <select id="logo-base">
+                  <option value="clara">Clara</option>
+                  <option value="oscura">Oscura</option>
+                </select>
               </div>
-              <div class="tt-field">
-                <label for="marca-logo">Logo HTTPS</label>
-                <input id="marca-logo" disabled placeholder="Solo en Shopify real">
+              <div id="logo-msg" class="tt-hint" role="status"></div>
+            </div>
+            <div class="tt-field">
+              <span class="tt-field-label">Diseño</span>
+              <div class="tt-editor-thumbs" id="diseno-plantillas" role="group" aria-label="Diseño de la tarjeta"></div>
+            </div>
+            <div class="tt-field">
+              <span class="tt-field-label">Imagen de fondo (opcional)</span>
+              <div class="tt-actions" style="margin-top:0">
+                <input type="file" id="archivo-fondo" accept="image/png,image/jpeg,image/webp" hidden>
+                <button id="btn-subir-fondo" class="tt-btn sm" type="button">Usar mi imagen de fondo</button>
+                <button id="btn-quitar-fondo" class="tt-btn sm" type="button" hidden>Quitar fondo</button>
+              </div>
+              <div id="fondo-pos-wrap" hidden>
+                <div class="tt-field">
+                  <label for="fondo-pos-x">Posición horizontal del fondo</label>
+                  <input id="fondo-pos-x" type="range" min="0" max="100" value="50">
+                </div>
+                <div class="tt-field">
+                  <label for="fondo-pos-y">Posición vertical del fondo</label>
+                  <input id="fondo-pos-y" type="range" min="0" max="100" value="50">
+                </div>
+                <label class="tt-checkline"><input id="fondo-limpio" type="checkbox"> Fondo limpio, sin ornamentos</label>
+              </div>
+              <div id="fondo-msg" class="tt-hint" role="status"></div>
+              <div class="tt-hint">PNG, JPEG o WebP de hasta 4 MB y 18 megapíxeles. En la demo todo se procesa en tu navegador: un fondo local no viaja a otro dispositivo.</div>
+            </div>
+            <div class="tt-field">
+              <span class="tt-field-label">Paleta de colores</span>
+              <div class="tt-editor-paletas" id="diseno-paletas" role="group" aria-label="Paletas iniciales"></div>
+              <div class="tt-editor-colores">
+                <label>Base<input type="color" id="paleta-0" value="#29243B"><input type="text" id="paleta-hex-0" value="#29243B" maxlength="7" aria-label="Hex base"></label>
+                <label>Secundario<input type="color" id="paleta-1" value="#604455"><input type="text" id="paleta-hex-1" value="#604455" maxlength="7" aria-label="Hex secundario"></label>
+                <label>Detalle<input type="color" id="paleta-2" value="#EFCA91"><input type="text" id="paleta-hex-2" value="#EFCA91" maxlength="7" aria-label="Hex detalle"></label>
               </div>
             </div>
-            <div class="tt-swatches" aria-label="Colores sugeridos">
-              <button type="button" class="tt-swatch activo" data-swatch="#C84B31" style="background:#C84B31" title="Terracota Tarjetitas"></button>
-              <button type="button" class="tt-swatch" data-swatch="#1F6F50" style="background:#1F6F50" title="Verde bosque"></button>
-              <button type="button" class="tt-swatch" data-swatch="#1E3A5F" style="background:#1E3A5F" title="Azul marino"></button>
-              <button type="button" class="tt-swatch" data-swatch="#6B21A8" style="background:#6B21A8" title="Ciruela"></button>
-              <button type="button" class="tt-swatch" data-swatch="#1F2937" style="background:#1F2937" title="Carbón"></button>
+            <div class="tt-field">
+              <label for="diseno-tipografia">Tipografía</label>
+              <select id="diseno-tipografia">
+                <option value="elegante">Elegante</option>
+                <option value="moderna">Moderna</option>
+                <option value="editorial">Editorial</option>
+              </select>
             </div>
+            <div class="tt-field">
+              <label for="diseno-dedicatoria">Dedicatoria de este lote (opcional)</label>
+              <textarea id="diseno-dedicatoria" maxlength="90" rows="2" placeholder="Gracias por ser parte de nuestra historia."></textarea>
+              <div class="tt-hint"><span id="diseno-dedicatoria-contador">0/90</span> · Solo aplica a los lotes nuevos que la usen; no se guarda como marca.</div>
+            </div>
+            <div id="diseno-estado" class="tt-hint" role="status" aria-live="polite"></div>
             <div class="tt-actions">
-              <button id="btn-marca" class="tt-btn" type="button">Guardar marca</button>
-              <span class="tt-hint" style="margin:0">Al guardar se actualiza la tarjeta móvil real de este lote.</span>
+              <button id="btn-marca" class="tt-btn" type="button">Guardar marca de la tienda</button>
+              <button id="btn-usar-lote" class="tt-btn primary" type="button">Usar en este lote</button>
+              <button id="btn-descartar-diseno" class="tt-btn" type="button">Descartar y volver a la marca guardada</button>
             </div>
+            <div class="tt-hint">«Guardar marca» fija la base para lotes futuros. «Usar en este lote» aplica el diseño solo al próximo lote, sin tocar la marca. Si cambias el diseño después de revisar el reparto, tendrás que revisar de nuevo.</div>
           </div>
-
-          <div id="marca-preview-card" class="tt-mini-card" aria-label="Previsualización de tarjeta personalizada">
-            <div class="tt-mini-card-top">
-              <span id="marca-preview-nombre" class="tt-mini-badge">Café Nube</span>
-              <span style="font-size:11px;opacity:.85;text-transform:uppercase;letter-spacing:.06em">Tarjeta de regalo</span>
+          <div class="tt-editor-stage" id="diseno-vista">
+            <a class="tt-btn sm tt-solo-movil" href="#diseno-controles">Ir a los controles</a>
+            <div class="tt-editor-switch" role="group" aria-label="Vista previa del diseño">
+              <button type="button" data-diseno-vista="card" aria-pressed="true">Tarjeta</button>
+              <button type="button" data-diseno-vista="mobile" aria-pressed="false">Móvil</button>
+              <button type="button" data-diseno-vista="batch" aria-pressed="false">Lote</button>
             </div>
-            <div class="tt-mini-amt">$33.34 <span style="font-size:13px;font-weight:600">MXN</span></div>
-            <div style="font-size:12px;opacity:.92">Para usar en <span id="marca-preview-tienda">Café Nube</span></div>
-            <div class="tt-mini-code">•••• EJEM</div>
+            <div class="tt-editor-device" id="diseno-device">
+              <div id="diseno-movil-saludo" class="tt-editor-saludo-movil" hidden></div>
+              <canvas id="diseno-canvas" width="1200" height="750" role="img" aria-label="Vista previa de la tarjeta de regalo"></canvas>
+              <div id="diseno-movil-extra" hidden>
+                <p id="diseno-movil-dedicatoria" class="tt-editor-msg"></p>
+                <div id="diseno-codigo-ejemplo" class="tt-editor-codigo">•••• •••• •••• EJEM</div>
+                <button id="btn-diseno-revelar-ejemplo" class="tt-btn sm primary" type="button" hidden>Revelar código de prueba</button>
+                <div class="tt-hint">Vista previa sin saldo real: nunca contiene un código verdadero.</div>
+              </div>
+            </div>
+            <div id="diseno-personas" class="tt-editor-personas" role="group" aria-label="Destinatario de ejemplo"></div>
+            <div id="diseno-lote" class="tt-editor-lote" hidden></div>
+            <p id="diseno-caption" class="tt-hint" style="text-align:center;margin:0">Vista previa · Datos ficticios</p>
           </div>
         </div>
       </section>

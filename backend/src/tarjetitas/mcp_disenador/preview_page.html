@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="/assets/tema.css">
+<title>Vista previa MCP</title>
+<style>
+body { margin: 0; background: #f1f1f1; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 16px; }
+.tt-banner { margin-bottom: 12px; width: 100%; max-width: 720px; text-align: center; font-weight: 700; }
+#diseno-canvas { width: 100%; max-width: 720px; height: auto; display: block; border-radius: 12px; box-shadow: 0 16px 24px rgba(23,20,27,.2); }
+#codigo-ejemplo { margin-top: 10px; font-family: ui-monospace, monospace; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="tt-banner warning">VISTA PREVIA · Sin saldo real · Nunca contiene un código verdadero</div>
+<canvas id="diseno-canvas" width="1200" height="750" role="img" aria-label="Vista previa de tarjeta"></canvas>
+<div id="codigo-ejemplo">•••• •••• •••• EJEM</div>
+<script src="/mcp/preview_boot.js"></script>
+<script>
+(async () => {
+  const raw = new URLSearchParams(location.search).get("payload") || "{}";
+  const payload = JSON.parse(decodeURIComponent(raw));
+  await window.renderTarjetaMcp(payload);
+})();
+</script>
+</body>
+</html>
