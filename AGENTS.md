@@ -59,6 +59,21 @@ El comando de conexión real es `make monetta-connect`. Úsalo únicamente bajo 
 - **Cero secretos versionados:** nunca guardes `client_secret`, llaves de pey, tokens offline ni URLs temporales en archivos rastreados por git. Todo estado de staging vive en `.monetta-staging/` (ignorado por git) y solo guarda metadatos no sensibles, salvo el archivo de credenciales efímero `0600` que nunca se imprime.
 - **Sin escrituras comerciales durante la conexión:** los cobros de pey, la emisión real de tarjetas, los pedidos, los clientes, los envíos de WhatsApp y los cambios al escaparate permanecen deshabilitados en servidor durante el flujo de staging.
 
+## Pendiente: alta asistida para vender a otros comercios
+
+Anotado el 14 de diciembre de 2026. **Sin implementar.** Esta sección describe trabajo futuro y no autoriza a ejecutarlo ni a desplegar.
+
+El objetivo es vender Tarjetitas a cualquier negocio sin ofrecer todavía autoservicio: un solo backend donde cada comercio es un registro que se aprueba a mano. Los límites actuales están en [Instalación en un comercio](docs/INSTALACION_COMERCIO.md).
+
+1. **Registro por comercio en DynamoDB** (dominio canónico, app, estado, operadores, topes, cobro y emisión) en lugar de `TIENDAS_AUTORIZADAS` y `OPERADORES_AUTORIZADOS`. Hoy un operador autorizado vale para cualquier tienda autorizada. Un comercio solo cobra o emite si lo permiten el interruptor global y su propio registro. El MCP Diseñador debe dejar de usar solo la primera tienda.
+2. **Alta con un comando** y aprobación de operadores sin usar DevTools.
+3. **IP fija de salida** compartida (NAT con IP elástica) antes del primer cliente externo. El costo estimado, sin confirmar, es de unos US$37 al mes más tráfico.
+4. **Primer comercio de otra organización**, sin cobros ni emisión real.
+
+**Por confirmar con Shopify Partner Support antes de invertir:** si se puede vender el mismo producto como varias apps custom cobrando por fuera de Shopify. La app pública no admite cobrar la tarifa por CoDi (requisito 1.2 del App Store).
+
+Siguen siendo manuales por comercio: crear la app, registrar la IP, generar el enlace de distribución y la instalación por parte del dueño.
+
 ## Verificación desde la raíz
 
 | Alcance | Comando |
