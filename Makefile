@@ -38,8 +38,9 @@ demo: setup
 	@PYTHONPATH=backend/src backend/.venv/bin/python -m tarjetitas.servidor_local --modo demo --host 127.0.0.1 --port $(DEMO_PORT)
 
 test: setup
-	@echo "==> 1/4 pytest (backend)"
-	@cd backend && .venv/bin/pytest -q
+	@echo "==> 1/4 pytest (backend + Playwright C1/C2)"
+	@cd backend && .venv/bin/python -c "import playwright.sync_api" 2>/dev/null || { echo "ERROR: falta playwright en backend/.venv"; exit 1; }
+	@cd backend && EXIGIR_PLAYWRIGHT=1 .venv/bin/pytest -q
 	@echo "==> 2/4 monetta-plan (offline)"
 	@$(PYTHON) scripts/monetta_connector.py plan >/dev/null
 	@echo "==> 3/4 monetta-test (simulado, red bloqueada)"

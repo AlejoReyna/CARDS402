@@ -5,7 +5,7 @@ El panel embebido lo sirve la Lambda `app` en `/app/<client_id>` junto con sus a
 ## 1. Monetta Staging (`monetta-staging.myshopify.com`)
 
 - Plantilla versionada: `shopify.app.monetta-staging.toml.template`.
-- Archivo generado en tiempo de conexión: `shopify.app.monetta-staging.toml` (**ignorado por git**, nunca versionar `client_id` ni URLs temporales).
+- Archivo generado en tiempo de conexión: `../.monetta-staging/shopify-app/shopify.app.monetta-staging.toml` (**ignorado por git**, nunca versionar `client_id` ni URLs temporales).
 - No edites marcadores manualmente: usa el conector automatizado descrito en **[../CONECTAR_MONETTA.md](../CONECTAR_MONETTA.md)** (`make monetta-plan`, `make monetta-test`, y `make monetta-connect` cuando Alexis lo ordene).
 
 ## 2. Producción (`monetta.mx` — separado, requiere autorización expresa)

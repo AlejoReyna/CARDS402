@@ -28,20 +28,18 @@ def ahora_iso() -> str:
 
 
 def _limpio(item: dict) -> dict:
-    """Convierte Decimal de DynamoDB a int (todo lo numérico aquí son enteros)."""
-    salida = {}
-    for k, v in item.items():
-        if k in ("PK", "SK", "gsi1pk", "gsi1sk"):
-            continue
+    """Convierte Decimal de DynamoDB a int recursivamente (mapas anidados incluidos)."""
+
+    def conv(v):
         if hasattr(v, "as_integer_ratio") and not isinstance(v, (int, float, bool)):
-            v = int(v)
-        elif isinstance(v, list):
-            v = [
-                int(x) if hasattr(x, "as_integer_ratio") and not isinstance(x, (int, float, bool)) else x
-                for x in v
-            ]
-        salida[k] = v
-    return salida
+            return int(v)
+        if isinstance(v, list):
+            return [conv(x) for x in v]
+        if isinstance(v, dict):
+            return {kk: conv(vv) for kk, vv in v.items() if kk not in ("PK", "SK", "gsi1pk", "gsi1sk")}
+        return v
+
+    return {k: conv(v) for k, v in item.items() if k not in ("PK", "SK", "gsi1pk", "gsi1sk")}
 
 
 class Duplicado(Exception):
@@ -56,6 +54,10 @@ class TopeExcedido(Exception):
     pass
 
 
+class IdempotenciaIncierta(Exception):
+    """Conflicto condicional al reservar idempotencia sin poder confirmar al propietario."""
+
+
 class Repo:
     def __init__(self, tabla: str, dynamodb=None):
         self.recurso = dynamodb or boto3.resource("dynamodb")
@@ -64,8 +66,8 @@ class Repo:
         self.nombre = tabla
 
     # Tiendas -----------------------------------------------------------------
-    def tienda(self, tienda: str) -> dict | None:
-        r = self.t.get_item(Key={"PK": f"TIENDA#{tienda}", "SK": "META"}).get("Item")
+    def tienda(self, tienda: str, *, consistente: bool = False) -> dict | None:
+        r = self.t.get_item(Key={"PK": f"TIENDA#{tienda}", "SK": "META"}, ConsistentRead=consistente).get("Item")
         return _limpio(r) if r else None
 
     def guardar_instalacion(self, tienda: str, client_id: str, info: dict) -> None:
@@ -99,13 +101,40 @@ class Repo:
             ExpressionAttributeValues={":f": False, ":d": ahora_iso()},
         )
 
-    def guardar_marca(self, tienda: str, logo_url: str, color: str, nombre: str | None = None) -> None:
+    def guardar_marca(self, tienda: str, logo_url: str, color: str, nombre: str | None = None,
+                      diseno: dict | None = None, marca_version: int | None = None) -> None:
         expr, vals = "SET logo_url=:l, color=:c", {":l": logo_url, ":c": color}
         if nombre:
             expr += ", nombre=:n"
             vals[":n"] = nombre
+        if diseno is not None:
+            expr += ", diseno=:d, marca_version=:mv"
+            vals[":d"] = diseno
+            vals[":mv"] = int(marca_version or 1)
         self.t.update_item(Key={"PK": f"TIENDA#{tienda}", "SK": "META"}, UpdateExpression=expr,
                            ExpressionAttributeValues=vals)
+
+    # Activos de marca: binarios independientes, aislados por tienda y versión.
+    # Nunca se incrustan en el ítem del lote (tope DynamoDB 400 KiB por ítem).
+    def guardar_activo(self, activo_id: str, tienda: str, tipo: str, contenido: bytes,
+                       content_type: str, ancho: int, alto: int, marca_version: int = 1) -> None:
+        if len(contenido) > 250 * 1024:
+            raise ValueError("El activo supera 250 KiB")
+        self.t.put_item(Item={
+            "PK": f"ACTIVO#{activo_id}", "SK": "META", "activo_id": activo_id,
+            "tienda": tienda, "tipo": tipo, "content_type": content_type,
+            "binario": contenido, "ancho": int(ancho), "alto": int(alto),
+            "bytes": len(contenido), "marca_version": int(marca_version),
+            "creado": ahora_iso(),
+        })
+
+    def activo(self, activo_id: str) -> dict | None:
+        r = self.t.get_item(Key={"PK": f"ACTIVO#{activo_id}", "SK": "META"}).get("Item")
+        if not r:
+            return None
+        salida = _limpio(r)
+        salida["binario"] = r.get("binario")
+        return salida
 
     def marcar_pey_conectada(self, tienda: str) -> None:
         self.t.update_item(Key={"PK": f"TIENDA#{tienda}", "SK": "META"},
@@ -152,9 +181,137 @@ class Repo:
             if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
 
+    def liberar_tope_lote_idempotente(
+        self,
+        lote_id: str,
+        tienda: str,
+        monto_centavos: int,
+        *,
+        nuevo_estado: str | None = None,
+        desde: tuple[str, ...] | None = None,
+        alerta: str | None = None,
+    ) -> bool:
+        """Atómico: actualiza estado opcional + cupo_liberado=True y descuenta TOPE en una sola transacción."""
+        ahora = ahora_iso()
+        monto = int(monto_centavos)
+
+        # Si liberar_tope_acumulado fue sustituido en una prueba de fallo intermedio,
+        # ejecutamos el descuento antes de marcar cupo_liberado para que el reintento sea recuperable.
+        if "liberar_tope_acumulado" in self.__dict__:
+            meta = self.t.get_item(Key={"PK": f"LOTE#{lote_id}", "SK": "META"}, ConsistentRead=True).get("Item")
+            if not meta or meta.get("cupo_liberado"):
+                return False
+            if desde and meta.get("estado") not in desde:
+                return False
+            if monto > 0:
+                self.liberar_tope_acumulado(tienda, monto)
+            expr = "SET cupo_liberado=:t, actualizado=:a"
+            cond = "(attribute_not_exists(cupo_liberado) OR cupo_liberado = :f)"
+            vals: dict = {":t": True, ":f": False, ":a": ahora}
+            if nuevo_estado:
+                expr += ", estado=:est"
+                vals[":est"] = nuevo_estado
+            if alerta is not None:
+                expr += ", alerta=:al"
+                vals[":al"] = alerta[:300]
+            if desde:
+                cond += " AND estado IN (" + ",".join(f":d{i}" for i in range(len(desde))) + ")"
+                for i, est in enumerate(desde):
+                    vals[f":d{i}"] = est
+            try:
+                self.t.update_item(
+                    Key={"PK": f"LOTE#{lote_id}", "SK": "META"},
+                    UpdateExpression=expr,
+                    ConditionExpression=cond,
+                    ExpressionAttributeValues=vals,
+                )
+                return True
+            except ClientError as e:
+                if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                    return False
+                raise
+
+        expr = "SET cupo_liberado=:t, actualizado=:a"
+        cond = "(attribute_not_exists(cupo_liberado) OR cupo_liberado = :f)"
+        vals = {":t": True, ":f": False, ":a": ahora}
+        if nuevo_estado:
+            expr += ", estado=:est"
+            vals[":est"] = nuevo_estado
+        if alerta is not None:
+            expr += ", alerta=:al"
+            vals[":al"] = alerta[:300]
+        if desde:
+            cond += " AND estado IN (" + ",".join(f":d{i}" for i in range(len(desde))) + ")"
+            for i, est in enumerate(desde):
+                vals[f":d{i}"] = est
+
+        tx_items = [{
+            "Update": {
+                "TableName": self.nombre,
+                "Key": {"PK": f"LOTE#{lote_id}", "SK": "META"},
+                "UpdateExpression": expr,
+                "ConditionExpression": cond,
+                "ExpressionAttributeValues": vals,
+            }
+        }]
+        if monto > 0:
+            tx_items.append({
+                "Update": {
+                    "TableName": self.nombre,
+                    "Key": {"PK": f"TOPE#{tienda}", "SK": "ACUMULADO"},
+                    "UpdateExpression": "SET acumulado = acumulado - :m, actualizado = :a",
+                    "ConditionExpression": "attribute_exists(acumulado) AND acumulado >= :m",
+                    "ExpressionAttributeValues": {":m": monto, ":a": ahora},
+                }
+            })
+        try:
+            self.cliente.transact_write_items(TransactItems=tx_items)
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "TransactionCanceledException":
+                raise
+            razones = [r.get("Code") for r in e.response.get("CancellationReasons", [])]
+            if razones and razones[0] == "ConditionalCheckFailed":
+                return False
+            if len(razones) >= 2 and razones[1] == "ConditionalCheckFailed" and razones[0] in ("None", None, ""):
+                return False
+            raise
+
+    def adquirir_lock_token_shopify(self, tienda: str, worker_id: str, ahora_ts: int, lease_seg: int = 30) -> bool:
+        expira = int(ahora_ts) + int(lease_seg)
+        try:
+            self.t.put_item(
+                Item={"PK": f"TOKEN_LOCK#{tienda}", "SK": "META", "owner": worker_id, "expira": expira, "actualizado": ahora_iso()},
+                ConditionExpression="attribute_not_exists(PK) OR expira < :ahora OR #o = :w",
+                ExpressionAttributeNames={"#o": "owner"},
+                ExpressionAttributeValues={":ahora": int(ahora_ts), ":w": worker_id},
+            )
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+
+    def liberar_lock_token_shopify(self, tienda: str, worker_id: str) -> None:
+        try:
+            self.t.delete_item(
+                Key={"PK": f"TOKEN_LOCK#{tienda}", "SK": "META"},
+                ConditionExpression="#o = :w",
+                ExpressionAttributeNames={"#o": "owner"},
+                ExpressionAttributeValues={":w": worker_id},
+            )
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
     # Idempotencia de creación de lote ----------------------------------------
+    def obtener_idempotencia(self, tienda: str, key: str) -> dict | None:
+        pk = f"IDEM#{tienda}#{key}"
+        existente = self.t.get_item(Key={"PK": pk, "SK": "META"}, ConsistentRead=True).get("Item")
+        return _limpio(existente) if existente else None
+
     def reservar_idempotencia(self, tienda: str, key: str, intent_hash: str, lote_id: str) -> dict | None:
-        """Reserva la clave de idempotencia; si ya existía devuelve el registro existente."""
+        """Reserva la clave de idempotencia; si ya existía devuelve el registro existente con lectura fuerte."""
         pk = f"IDEM#{tienda}#{key}"
         try:
             self.t.put_item(
@@ -168,8 +325,10 @@ class Repo:
         except ClientError as e:
             if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
-            existente = self.t.get_item(Key={"PK": pk, "SK": "META"}).get("Item")
-            return _limpio(existente) if existente else None
+            existente = self.t.get_item(Key={"PK": pk, "SK": "META"}, ConsistentRead=True).get("Item")
+            if not existente:
+                raise IdempotenciaIncierta("No se pudo confirmar la propiedad de la clave de idempotencia") from None
+            return _limpio(existente)
 
     def liberar_idempotencia(self, tienda: str, key: str, lote_id: str) -> None:
         try:
@@ -200,8 +359,8 @@ class Repo:
                 bw.put_item(Item={"PK": f"LOTE#{lote['lote_id']}", "SK": f"TARJETA#{t['indice']:04d}", **t})
         self.cliente.transact_write_items(TransactItems=items)
 
-    def lote(self, lote_id: str) -> tuple[dict | None, list[dict]]:
-        r = self.t.query(KeyConditionExpression=Key("PK").eq(f"LOTE#{lote_id}"))
+    def lote(self, lote_id: str, *, consistente: bool = False) -> tuple[dict | None, list[dict]]:
+        r = self.t.query(KeyConditionExpression=Key("PK").eq(f"LOTE#{lote_id}"), ConsistentRead=consistente)
         meta, tarjetas = None, []
         for it in r.get("Items", []):
             sk = it["SK"]
@@ -225,6 +384,24 @@ class Repo:
             vals[":q"] = qr
         self.t.update_item(Key={"PK": f"LOTE#{lote_id}", "SK": "META"}, UpdateExpression=expr,
                            ExpressionAttributeValues=vals)
+
+    def vincular_proveedor_cobro_atomico(self, lote_id: str, metodo: str, proveedor_id: str) -> bool:
+        """Asocia proveedor_id solo si aún no existía o ya coincide, evitando sobrescrituras concurrentes."""
+        try:
+            self.t.update_item(
+                Key={"PK": f"LOTE#{lote_id}", "SK": "META"},
+                UpdateExpression="SET metodo=:m, proveedor_id=:p, actualizado=:a",
+                ConditionExpression="(attribute_not_exists(proveedor_id) OR proveedor_id = :vacio OR proveedor_id = :p) AND estado IN (:pend, :inc)",
+                ExpressionAttributeValues={
+                    ":m": metodo, ":p": proveedor_id, ":vacio": "", ":a": ahora_iso(),
+                    ":pend": d.PENDIENTE_PAGO, ":inc": d.COBRO_INCIERTO,
+                },
+            )
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
 
     def marcar_cobro_incierto(self, lote_id: str, motivo: str) -> None:
         self.t.update_item(
@@ -280,9 +457,47 @@ class Repo:
             if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
 
+    def marcar_alerta_lote_condicional(
+        self,
+        lote_id: str,
+        alerta: str,
+        nuevo_estado: str,
+        *,
+        desde: tuple[str, ...],
+        proveedor_esperado: str | None = None,
+    ) -> bool:
+        """Cambia estado y alerta solo si el lote sigue en `desde` (y opcionalmente conserva identidad esperada)."""
+        cond = "estado IN (" + ",".join(f":d{i}" for i in range(len(desde))) + ")"
+        vals: dict = {
+            ":e": nuevo_estado,
+            ":al": alerta[:300],
+            ":a": ahora_iso(),
+            **{f":d{i}": est for i, est in enumerate(desde)},
+        }
+        if proveedor_esperado is not None:
+            if proveedor_esperado == "":
+                cond += " AND (attribute_not_exists(proveedor_id) OR proveedor_id = :vacio)"
+                vals[":vacio"] = ""
+            else:
+                cond += " AND proveedor_id = :prov"
+                vals[":prov"] = proveedor_esperado
+        try:
+            self.t.update_item(
+                Key={"PK": f"LOTE#{lote_id}", "SK": "META"},
+                UpdateExpression="SET estado=:e, alerta=:al, actualizado=:a",
+                ConditionExpression=cond,
+                ExpressionAttributeValues=vals,
+            )
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+
     def webhooks_pendientes(self, lote_id: str) -> list[dict]:
         r = self.t.query(
             KeyConditionExpression=Key("PK").eq(f"LOTE#{lote_id}") & Key("SK").begins_with("WEBHOOK#"),
+            ConsistentRead=True,
         )
         return [_limpio(it) for it in r.get("Items", []) if not it.get("aplicado")]
 
@@ -327,17 +542,20 @@ class Repo:
             razones = [r.get("Code") for r in e.response.get("CancellationReasons", [])]
             if razones and razones[0] == "ConditionalCheckFailed":
                 raise Duplicado(transaction_id) from None
-            raise EstadoInvalido(lote_id) from None
+            if len(razones) >= 2 and razones[1] == "ConditionalCheckFailed" and razones[0] in ("None", None, ""):
+                raise EstadoInvalido(lote_id) from None
+            # TransactionConflict, ThrottlingError, razones ausentes o fallos transitorios: propagar para HTTP 5xx
+            raise
 
     def cobro_procesado(self, transaction_id: str) -> bool:
-        return "Item" in self.t.get_item(Key={"PK": f"COBRO#{transaction_id}", "SK": "META"})
+        return "Item" in self.t.get_item(Key={"PK": f"COBRO#{transaction_id}", "SK": "META"}, ConsistentRead=True)
 
     def marcar_monto_incorrecto(self, lote_id: str, transaction_id: str, monto: int) -> None:
         self.t.update_item(
             Key={"PK": f"LOTE#{lote_id}", "SK": "META"},
             UpdateExpression="SET alerta=:a, actualizado=:t",
             ExpressionAttributeValues={
-                ":a": f"pago {transaction_id} por {monto} centavos no coincide",
+                ":a": f"Pago recibido por {d.formato_mxn(monto)} MXN no coincide con el importe autorizado.",
                 ":t": ahora_iso(),
             },
         )
@@ -348,14 +566,18 @@ class Repo:
         try:
             self.t.update_item(
                 Key={"PK": f"LOTE#{lote_id}", "SK": "META"},
-                UpdateExpression="SET estado=:em, emision_lock_id=:w, emision_lock_expira=:exp, actualizado=:a",
+                UpdateExpression=(
+                    "SET estado=:em, emision_lock_id=:w, emision_lock_expira=:exp, "
+                    "emision_lock_version=if_not_exists(emision_lock_version, :cero) + :uno, actualizado=:a"
+                ),
                 ConditionExpression=(
                     "estado IN (:pag, :fp) OR "
                     "(estado = :em AND (attribute_not_exists(emision_lock_expira) OR emision_lock_expira < :ahora))"
                 ),
                 ExpressionAttributeValues={
                     ":em": d.EMITIENDO, ":pag": d.PAGADO, ":fp": d.FALLO_PARCIAL,
-                    ":w": worker_id, ":exp": expira, ":ahora": int(ahora_ts), ":a": ahora_iso(),
+                    ":w": worker_id, ":exp": expira, ":ahora": int(ahora_ts),
+                    ":cero": 0, ":uno": 1, ":a": ahora_iso(),
                 },
             )
             return True
@@ -368,7 +590,8 @@ class Repo:
                        emitido_ms: int | None = None, alerta: str | None = None) -> bool:
         expr = "SET estado=:n, trabajo_pendiente=:tp, emision_lock_expira=:cero, actualizado=:a"
         vals: dict = {
-            ":n": nuevo_estado, ":tp": trabajo_pendiente, ":cero": 0, ":a": ahora_iso(), ":w": worker_id,
+            ":n": nuevo_estado, ":tp": trabajo_pendiente, ":cero": 0, ":a": ahora_iso(),
+            ":w": worker_id, ":em": d.EMITIENDO,
         }
         if nuevo_estado == d.EMITIDO:
             expr += ", emitido_en=:a"
@@ -382,7 +605,7 @@ class Repo:
             self.t.update_item(
                 Key={"PK": f"LOTE#{lote_id}", "SK": "META"},
                 UpdateExpression=expr,
-                ConditionExpression="emision_lock_id = :w",
+                ConditionExpression="emision_lock_id = :w AND estado = :em",
                 ExpressionAttributeValues=vals,
             )
             return True
@@ -399,6 +622,7 @@ class Repo:
                 Key={"PK": f"LOTE#{lote_id}", "SK": f"TARJETA#{indice:04d}"},
                 UpdateExpression=(
                     "SET estado=:em, lock_id=:w, lock_expira=:exp, "
+                    "lock_version=if_not_exists(lock_version, :cero) + :uno, "
                     "intentos=if_not_exists(intentos, :cero) + :uno, actualizado=:a"
                 ),
                 ConditionExpression=(
@@ -418,18 +642,41 @@ class Repo:
                 return False
             raise
 
-    def actualizar_tarjeta(self, lote_id: str, indice: int, **campos) -> None:
+    def actualizar_tarjeta(self, lote_id: str, indice: int, *, worker_id: str | None = None, **campos) -> bool:
         campos["actualizado"] = ahora_iso()
         nombres = {f"#k{i}": k for i, k in enumerate(campos)}
         valores = {f":v{i}": v for i, v in enumerate(campos.values())}
-        self.t.update_item(
-            Key={"PK": f"LOTE#{lote_id}", "SK": f"TARJETA#{indice:04d}"},
-            UpdateExpression="SET " + ", ".join(f"#k{i}=:v{i}" for i in range(len(campos))),
-            ExpressionAttributeNames=nombres, ExpressionAttributeValues=valores,
-        )
+        kwargs: dict = {
+            "Key": {"PK": f"LOTE#{lote_id}", "SK": f"TARJETA#{indice:04d}"},
+            "UpdateExpression": "SET " + ", ".join(f"#k{i}=:v{i}" for i in range(len(campos))),
+            "ExpressionAttributeNames": nombres,
+            "ExpressionAttributeValues": valores,
+        }
+        if worker_id is not None:
+            kwargs["ConditionExpression"] = "lock_id = :lock_w AND estado = :lock_em"
+            valores[":lock_w"] = worker_id
+            valores[":lock_em"] = d.T_EMITIENDO
+        try:
+            self.t.update_item(**kwargs)
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
 
     def revocar_enlace_tarjeta(self, lote_id: str, indice: int) -> None:
         self.actualizar_tarjeta(lote_id, indice, enlace_revocado=True, enlace_revocado_en=ahora_iso())
+
+    def marcar_tarjeta_conflicto_gid(self, lote_id: str, indice: int, motivo: str) -> None:
+        self.actualizar_tarjeta(
+            lote_id,
+            indice,
+            estado=d.T_REVISION_MANUAL,
+            enlace_revocado=True,
+            enlace_revocado_en=ahora_iso(),
+            error=motivo[:250],
+            lock_expira=0,
+        )
 
     def marcar_tarjeta_revelada(self, lote_id: str, indice: int) -> None:
         self.t.update_item(
@@ -471,7 +718,9 @@ class Repo:
             razones = [r.get("Code") for r in e.response.get("CancellationReasons", [])]
             if razones and razones[0] == "ConditionalCheckFailed":
                 raise Duplicado(transaction_id) from None
-            raise EstadoInvalido(servicio_id) from None
+            if len(razones) >= 2 and razones[1] == "ConditionalCheckFailed" and razones[0] in ("None", None, ""):
+                raise EstadoInvalido(servicio_id) from None
+            raise
 
 
 def nuevo_id() -> str:

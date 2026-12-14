@@ -143,7 +143,7 @@ def test_lote_regalado_de_punta_a_punta_con_enlace_enmascarado_y_revelacion(ctx)
 
 def test_webhook_repetido_no_emite_dos_veces(ctx):
     _, r = api("POST", "/api/lotes", {"modo": "regalar", "n": 2, "total": "100", "reparto": "iguales",
-                                      "telefono_pago": "8112345678"})
+                                      "telefono_pago": "8112345678"}, headers={"Idempotency-Key": "flujo-rep-1"})
     lote, _ = ctx.repo.lote(r["lote"]["lote_id"])
     assert lote["metodo"] == "push"
     assert webhook("tarjetitas", pago(lote), msg="a")[1]["resultado"] == "emitir"
@@ -155,7 +155,7 @@ def test_webhook_repetido_no_emite_dos_veces(ctx):
 
 def test_firma_mala_y_monto_que_no_cuadra(ctx):
     _, r = api("POST", "/api/lotes", {"modo": "regalar", "n": 1, "total": "100", "reparto": "iguales",
-                                      "telefono_pago": "8112345678"})
+                                      "telefono_pago": "8112345678"}, headers={"Idempotency-Key": "flujo-firma-1"})
     lote, _ = ctx.repo.lote(r["lote"]["lote_id"])
     assert webhook("tarjetitas", pago(lote), secreto=WHSEC_TIENDA)[0] == 401
     assert webhook("tarjetitas", pago(lote, monto=1))[1]["resultado"] == "monto_incorrecto"
@@ -166,7 +166,7 @@ def test_firma_mala_y_monto_que_no_cuadra(ctx):
 
 def test_falla_a_medio_lote_y_reintento(ctx):
     _, r = api("POST", "/api/lotes", {"modo": "regalar", "n": 3, "total": "100", "reparto": "iguales",
-                                      "telefono_pago": "8112345678"})
+                                      "telefono_pago": "8112345678"}, headers={"Idempotency-Key": "flujo-falla-1"})
     lote_id = r["lote"]["lote_id"]
     lote, _ = ctx.repo.lote(lote_id)
     ctx.shop_falsa.fallar = {1}
@@ -187,7 +187,7 @@ def test_falla_a_medio_lote_y_reintento(ctx):
 
 def test_emisor_repetido_recupera_en_vez_de_duplicar(ctx):
     _, r = api("POST", "/api/lotes", {"modo": "regalar", "n": 3, "total": "300", "reparto": "iguales",
-                                      "telefono_pago": "8112345678"})
+                                      "telefono_pago": "8112345678"}, headers={"Idempotency-Key": "flujo-emisor-1"})
     lote_id = r["lote"]["lote_id"]
     lote, _ = ctx.repo.lote(lote_id)
     webhook("tarjetitas", pago(lote))
@@ -214,6 +214,6 @@ def test_vender_y_qr_bloqueados_en_servidor_por_defecto(ctx):
 
 def test_lote_de_otra_tienda_no_se_ve(ctx):
     _, r = api("POST", "/api/lotes", {"modo": "regalar", "n": 1, "total": "10", "reparto": "iguales",
-                                      "telefono_pago": "8112345678"})
+                                      "telefono_pago": "8112345678"}, headers={"Idempotency-Key": "flujo-otra-1"})
     otra = evento_http("GET", f"/api/lotes/{r['lote']['lote_id']}", token=token_sesion(tienda="otra.myshopify.com"))
     assert app.handler(otra)["statusCode"] == 404

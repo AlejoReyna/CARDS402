@@ -202,6 +202,7 @@ query TarjetitasTienda {
     primaryDomain { url }
   }
   currentAppInstallation {
+    app { apiKey }
     accessScopes { handle }
   }
 }
@@ -237,10 +238,19 @@ class AdminGraphQL:
         return datos.get("data") or {}
 
 
-def consultar_info_tienda(tienda: str, access_token: str, version: str, http: ClienteHttp | None = None) -> dict:
+def consultar_info_tienda(
+    tienda: str, access_token: str, version: str, http: ClienteHttp | None = None,
+    *, client_id_esperado: str | None = None,
+) -> dict:
     datos = AdminGraphQL(tienda, access_token, version, http=http).ejecutar(Q_TIENDA_Y_PERMISOS)
     shop = datos.get("shop") or {}
     inst = datos.get("currentAppInstallation") or {}
+    if client_id_esperado and (
+        shop.get("myshopifyDomain") != tienda or not shop.get("currencyCode")
+        or (inst.get("app") or {}).get("apiKey") != client_id_esperado
+        or not isinstance(inst.get("accessScopes"), list)
+    ):
+        raise ErrorShopify("GraphQL no confirmó el dominio, la moneda, la instalación y sus accesos")
     scopes = sorted({str(s.get("handle")) for s in (inst.get("accessScopes") or []) if s.get("handle")})
     dominio_real = str(shop.get("myshopifyDomain") or tienda).lower()
     if dominio_real != tienda:

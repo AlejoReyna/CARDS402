@@ -12,10 +12,10 @@ Comandos:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -27,6 +27,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -42,15 +43,16 @@ FORBIDDEN_STORES = frozenset({"monetta.mx", "monetta.myshopify.com"})
 REQUIRED_SCOPES = ("write_gift_cards",)
 EXPECTED_CURRENCY = "MXN"
 SHOPIFY_API_VERSION = "2026-10"
+SESSION_PROOF_MAX_AGE = 600
 
 ACTIVATION_ENV = "TARJETITAS_AGENT_CONNECT_AUTHORIZED"
 ACTIVATION_VALUE = "monetta-staging"
 ACTIVATION_FLAG = "--confirm-user-connect-monetta-staging"
 
 TEMPLATE_PATH = REPO_ROOT / "shopify-app" / "shopify.app.monetta-staging.toml.template"
-GENERATED_TOML_PATH = REPO_ROOT / "shopify-app" / "shopify.app.monetta-staging.toml"
 PROD_TOML_PATH = REPO_ROOT / "shopify-app" / "shopify.app.monetta.toml"
 STATE_DIR = REPO_ROOT / ".monetta-staging"
+GENERATED_TOML_PATH = STATE_DIR / "shopify-app" / "shopify.app.monetta-staging.toml"
 STATE_FILE = STATE_DIR / "state.json"
 SECRETS_FILE = STATE_DIR / "secrets.json"
 RUNTIME_FILE = STATE_DIR / "runtime.json"
@@ -67,6 +69,7 @@ query TarjetitasStagingVerify {
     primaryDomain { url }
   }
   currentAppInstallation {
+    app { apiKey }
     accessScopes { handle }
   }
 }
@@ -88,13 +91,13 @@ class ConnectorBlockedError(RuntimeError):
 
 
 def ahora_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def leer_client_id_produccion(prod_toml: Path = PROD_TOML_PATH) -> str | None:
-    if not prod_toml.exists():
+def leer_client_id_toml(path: Path) -> str | None:
+    if not path.exists():
         return None
-    texto = prod_toml.read_text(encoding="utf-8")
+    texto = path.read_text(encoding="utf-8")
     m = re.search(r'^\s*client_id\s*=\s*"([^"]+)"', texto, re.MULTILINE)
     if not m:
         return None
@@ -121,24 +124,59 @@ def validar_dominio_staging(dominio: str | None) -> str:
     return limpio
 
 
-def validar_app_staging(app_info: dict[str, Any], prod_client_id: str | None = None) -> dict[str, str]:
+def validar_app_staging(
+    app_info: dict[str, Any],
+    prod_client_id: str | None = None,
+    *,
+    expected_client_id: str | None = None,
+) -> dict[str, str]:
     client_id = str(app_info.get("client_id") or "").strip()
     nombre = str(app_info.get("name") or "").strip()
-    distribucion = str(app_info.get("distribution") or "development").strip().lower()
+    distribucion = str(app_info.get("distribution") or "").strip().lower()
     org = str(app_info.get("organization") or "").strip()
     tienda_asignada = str(app_info.get("assigned_store") or "").strip().lower()
 
+    if app_info.get("identified") is False:
+        raise ConnectorBlockedError(
+            "app_identidad_ausente",
+            "No se identificó positivamente una app de desarrollo dedicada en Shopify.",
+            "Ejecuta `shopify app info` / selecciona la app dedicada de staging antes de escribir configuración.",
+        )
     if not client_id or client_id.startswith(PLACEHOLDER_PREFIXES):
         raise ConnectorBlockedError(
             "app_sin_client_id",
             "No se resolvió un client_id válido para la app de desarrollo de staging.",
             "Vincula o selecciona la app de desarrollo dedicada a Tarjetitas en Shopify Dev Dashboard.",
         )
+    if expected_client_id and client_id != expected_client_id.strip():
+        raise ConnectorBlockedError(
+            "app_identidad_incorrecta",
+            f"La app identificada ({client_id}) no coincide con el client_id esperado ({expected_client_id.strip()}).",
+            "Verifica la app de desarrollo vinculada antes de escribir shopify.app.monetta-staging.toml.",
+        )
     if prod_client_id and client_id == prod_client_id:
         raise ConnectorBlockedError(
             "app_produccion_rechazada",
             "El client_id coincide con la configuración de producción (shopify.app.monetta.toml).",
             "Usa una app de desarrollo dedicada exclusivamente a monetta-staging.myshopify.com.",
+        )
+    if not nombre:
+        raise ConnectorBlockedError(
+            "app_identidad_ausente",
+            "Falta el nombre verificado de la app de desarrollo dedicada en Shopify.",
+            "Identifica positivamente la app en Shopify Dev Dashboard antes de escribir configuración.",
+        )
+    if not org:
+        raise ConnectorBlockedError(
+            "app_identidad_ausente",
+            "Falta la organización verificada de la app de desarrollo dedicada en Shopify.",
+            "Verifica que la sesión oficial de Shopify pertenezca a la organización de staging.",
+        )
+    if not distribucion:
+        raise ConnectorBlockedError(
+            "app_identidad_ausente",
+            "Falta el tipo de distribución verificado de la app en Shopify.",
+            "Confirma que la app sea de desarrollo o custom dedicada exclusivamente a staging.",
         )
     nombre_l = nombre.lower()
     if any(m in nombre_l for m in PROD_NAME_MARKERS):
@@ -147,7 +185,7 @@ def validar_app_staging(app_info: dict[str, Any], prod_client_id: str | None = N
             f"La app {nombre!r} parece ser de producción y queda bloqueada por seguridad.",
             "Usa una app de desarrollo dedicada a staging (por ejemplo: 'Tarjetitas Monetta Staging').",
         )
-    if distribucion in {"public", "app_store", "production"}:
+    if distribucion in {"public", "app_store", "production"} or distribucion not in {"development", "dev", "custom"}:
         raise ConnectorBlockedError(
             "distribucion_no_permitida",
             f"La distribución {distribucion!r} no está permitida para staging; no se modificará una app ajena o pública.",
@@ -161,8 +199,8 @@ def validar_app_staging(app_info: dict[str, Any], prod_client_id: str | None = N
         )
     return {
         "client_id": client_id,
-        "name": nombre or "Tarjetitas Monetta Staging",
-        "organization": org or "(org verificada)",
+        "name": nombre,
+        "organization": org,
         "distribution": distribucion,
     }
 
@@ -298,7 +336,7 @@ class ShopifyAdapter(Protocol):
 
     def check_auth(self) -> dict[str, Any]: ...
     def resolve_app(self, preferred_client_id: str | None) -> dict[str, Any]: ...
-    def verify_target_store_in_org(self, target_store: str) -> dict[str, Any]: ...
+    def verify_target_store_in_org(self, target_store: str, client_id: str) -> dict[str, Any]: ...
     def fetch_client_secret(self, client_id: str) -> str | None: ...
     def deploy_config(self, toml_path: Path, client_id: str) -> dict[str, Any]: ...
     def check_or_prepare_install(self, client_id: str, store: str) -> dict[str, Any]: ...
@@ -335,7 +373,10 @@ class MonettaStagingOrchestrator:
         modo = "live" if self.shopify.is_live else "simulacion"
         rep = ReporteConexion(modo=modo, conexion_real=False, estado_conexion="bloqueado")
         estado_previo = self.state_store.cargar()
-        cid_hint = preferred_client_id or estado_previo.get("client_id")
+        if self.shopify.is_live:
+            cid_hint = (preferred_client_id or os.environ.get("TARJETITAS_STAGING_CLIENT_ID", "")).strip()
+        else:
+            cid_hint = preferred_client_id or estado_previo.get("client_id")
 
         # Paso 1: Autenticación de Shopify CLI
         auth = self.shopify.check_auth()
@@ -362,12 +403,18 @@ class MonettaStagingOrchestrator:
             f"Sesión oficial de Shopify activa ({auth.get('account', 'autenticada')}).",
         ))
 
-        # Paso 2: Resolver app de desarrollo dedicada y verificar dominio exacto de staging
+        # Paso 2: Identificar positivamente la app de desarrollo dedicada y verificar dominio exacto de staging
         try:
-            prod_cid = leer_client_id_produccion(self.prod_toml_path)
+            prod_cid = leer_client_id_toml(self.prod_toml_path)
+            if prod_cid and cid_hint == prod_cid:
+                raise ConnectorBlockedError("app_produccion_rechazada", "El client_id indicado pertenece a producción.")
             app_raw = self.shopify.resolve_app(cid_hint)
-            app = validar_app_staging(app_raw, prod_client_id=prod_cid)
-            store_info = self.shopify.verify_target_store_in_org(TARGET_STORE)
+            app = validar_app_staging(
+                app_raw,
+                prod_client_id=prod_cid,
+                expected_client_id=cid_hint,
+            )
+            store_info = self.shopify.verify_target_store_in_org(TARGET_STORE, app["client_id"])
             tienda = validar_dominio_staging(store_info.get("myshopifyDomain"))
             if store_info.get("ambiguous"):
                 raise ConnectorBlockedError(
@@ -397,7 +444,7 @@ class MonettaStagingOrchestrator:
                 "Falta el client_secret de la app de desarrollo dedicada a staging.",
             ))
             rep.accion_siguiente = (
-                "Obtén el secreto vía sesión oficial (`shopify app env show --config monetta-staging`) "
+                "Resuelve el secreto de la app dedicada vía sesión oficial de Shopify CLI "
                 "sin pegarlo en el chat ni guardarlo en archivos versionados, y reanuda `make monetta-connect`."
             )
             return rep
@@ -424,6 +471,7 @@ class MonettaStagingOrchestrator:
             return rep
 
         url_cambio = bool(estado_previo.get("backend_url") and estado_previo["backend_url"] != backend_url)
+        run_id_actual = str(backend_info.get("run_id") or "").strip()
         rep.backend_url = backend_url
         rep.proceso_local = backend_info.get("proceso_local") or {}
         rep.pasos.append(PasoResultado(
@@ -517,8 +565,8 @@ class MonettaStagingOrchestrator:
                 "App Bridge + token exchange.",
             ))
             rep.accion_siguiente = (
-                f"Abre {rep.panel_url} en el admin de monetta-staging.myshopify.com y luego re-ejecuta "
-                "`make monetta-connect` para validar sesión autenticada y GraphQL."
+                f"Abre {rep.panel_url}, genera una vista previa de 3 tarjetas y vuelve a ejecutar "
+                "`make monetta-connect` para validar la sesión y GraphQL."
             )
             self.state_store.guardar({
                 "target_store": TARGET_STORE,
@@ -532,6 +580,18 @@ class MonettaStagingOrchestrator:
             })
             return rep
 
+        if sesion.get("stale_session"):
+            rep.estado_conexion = "pendiente_apertura_panel"
+            rep.pasos.append(PasoResultado(
+                "5_verificacion_panel_y_graphql", "bloqueado",
+                sesion.get("error") or "La evidencia de sesión pertenece a una ejecución anterior; abre el panel nuevamente.",
+            ))
+            rep.accion_siguiente = (
+                f"Reabre {rep.panel_url}, genera nuevamente la vista previa de 3 tarjetas "
+                "y vuelve a ejecutar `make monetta-connect`."
+            )
+            return rep
+
         if not sesion.get("ok"):
             rep.estado_conexion = "bloqueado"
             rep.pasos.append(PasoResultado(
@@ -539,6 +599,27 @@ class MonettaStagingOrchestrator:
                 f"Falló la verificación de sesión embebida/API: {sesion.get('error', 'token inválido o expirado')}.",
             ))
             rep.accion_siguiente = "Renueva la sesión embebida en el admin de Monetta staging y reintenta."
+            return rep
+
+        if not run_id_actual or sesion.get("run_id") != run_id_actual:
+            rep.estado_conexion = "bloqueado"
+            rep.pasos.append(PasoResultado(
+                "5_verificacion_panel_y_graphql", "bloqueado",
+                "La evidencia de sesión no corresponde a la ejecución actual (run_id ausente o distinto).",
+            ))
+            rep.accion_siguiente = (
+                f"Abre {rep.panel_url} en el admin de monetta-staging.myshopify.com en esta ejecución "
+                "para registrar una sesión vigente."
+            )
+            return rep
+
+        if not sesion.get("graphql_ok"):
+            rep.estado_conexion = "bloqueado"
+            rep.pasos.append(PasoResultado(
+                "5_verificacion_panel_y_graphql", "bloqueado",
+                "La sesión embebida no completó la comprobación efectiva de GraphQL contra la tienda.",
+            ))
+            rep.accion_siguiente = "Reabre el panel y verifica el alcance de lectura de tienda en Shopify."
             return rep
 
         tienda_api = str(sesion.get("tienda_api") or "").lower()
@@ -560,7 +641,23 @@ class MonettaStagingOrchestrator:
             rep.accion_siguiente = "Revisa `/api/vista-previa` en el backend de staging."
             return rep
 
-        gql = self.shopify.graphql_verify(app["client_id"], tienda)
+        try:
+            gql = self.shopify.graphql_verify(app["client_id"], tienda)
+        except ConnectorBlockedError as exc:
+            rep.estado_conexion = "bloqueado"
+            rep.pasos.append(PasoResultado("5_verificacion_panel_y_graphql", "bloqueado", exc.mensaje))
+            rep.accion_siguiente = exc.accion
+            return rep
+
+        if not isinstance(gql, dict) or gql.get("errors") or gql.get("graphql_ok") is not True:
+            rep.estado_conexion = "bloqueado"
+            rep.pasos.append(PasoResultado(
+                "5_verificacion_panel_y_graphql", "bloqueado",
+                "La comprobación GraphQL contra Shopify falló o no devolvió una verificación efectiva.",
+            ))
+            rep.accion_siguiente = "Verifica la instalación activa de la app y repite la consulta GraphQL."
+            return rep
+
         gql_domain = str(gql.get("myshopifyDomain") or "").lower()
         if gql_domain != TARGET_STORE:
             rep.estado_conexion = "bloqueado"
@@ -572,7 +669,16 @@ class MonettaStagingOrchestrator:
             return rep
 
         moneda = str(gql.get("currencyCode") or "").upper()
-        scopes = sorted({str(s) for s in (gql.get("accessScopes") or [])})
+        raw_scopes = gql.get("accessScopes")
+        if not moneda or not isinstance(raw_scopes, list):
+            rep.estado_conexion = "bloqueado"
+            rep.pasos.append(PasoResultado(
+                "5_verificacion_panel_y_graphql", "bloqueado",
+                "GraphQL omitió moneda o accessScopes de currentAppInstallation; la comprobación no fue efectiva.",
+            ))
+            rep.accion_siguiente = "Verifica que la app esté instalada en monetta-staging.myshopify.com y reintenta."
+            return rep
+        scopes = sorted({str(s) for s in raw_scopes if str(s).strip()})
         faltantes = [sc for sc in REQUIRED_SCOPES if sc not in scopes]
         rep.tienda_comprobada = gql_domain
         rep.moneda = moneda
@@ -658,107 +764,108 @@ class RealShopifyCliAdapter:
         return subprocess.run(cmd, cwd=str(self.app_dir), text=True, capture_output=True, timeout=timeout, check=check)
 
     def check_auth(self) -> dict[str, Any]:
-        # Comprueba sesión usando `shopify app info --json --no-input` solo si ya existe config o vía auth status.
-        if GENERATED_TOML_PATH.exists():
-            r = self._cmd(["app", "info", "--config", "monetta-staging", "--json", "--no-input"])
-            if r.returncode == 0:
-                return {"authenticated": True, "account": "sesión oficial de Shopify CLI"}
-        # Prueba comando no destructivo de lectura para detectar si requiere login
-        r = self._cmd(["app", "versions", "list", "--no-input", "--json"])
-        salida = (r.stdout + "\n" + r.stderr).lower()
-        if "login" in salida or "authenticate" in salida or "not logged in" in salida or "interactive" in salida:
-            return {
-                "authenticated": False,
-                "message": "Shopify CLI no tiene una sesión autenticada activa.",
-                "action": "Ejecuta el login oficial con Alexis (`shopify auth login` o inicio interactivo en el navegador) "
-                          "y reanuda con `make monetta-connect`.",
-            }
-        # Si el único error fue que aún no hay app vinculada, la sesión CLI está lista para continuar
-        return {"authenticated": True, "account": "sesión oficial de Shopify CLI"}
+        r = self._cmd(["organization", "list", "--json", "--no-input"])
+        try:
+            payload = json.loads(r.stdout)
+        except ValueError:
+            payload = {}
+        if r.returncode == 0 and isinstance(payload, dict) and payload.get("organizations"):
+            return {"authenticated": True, "account": "sesión oficial de Shopify CLI"}
+        return {
+            "authenticated": False,
+            "message": "Shopify CLI no confirmó acceso a una organización.",
+            "action": "Abre la sesión oficial de Shopify con acceso a la organización de staging y reanuda.",
+        }
+
+    def _consultar_app(self, args: list[str], client_id: str) -> subprocess.CompletedProcess:
+        # Aísla los archivos auxiliares que Shopify CLI puede crear al resolver una app.
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="cli-", dir=STATE_DIR) as aislado:
+            Path(aislado, "shopify.app.toml").write_text(
+                f"client_id = {json.dumps(client_id)}\n"
+                'name = "Tarjetitas staging"\napplication_url = "https://example.invalid/app"\nembedded = true\n\n'
+                '[auth]\nredirect_urls = ["https://example.invalid/app"]\n\n'
+                '[webhooks]\napi_version = "2026-10"\n',
+                encoding="utf-8",
+            )
+            return self._cmd([*args, "--path", aislado, "--client-id", client_id, "--json", "--no-input"])
+
+    @staticmethod
+    def _extraer_identidad_app(info: dict[str, Any]) -> dict[str, Any]:
+        app = info.get("remoteApp")
+        org = info.get("organization")
+        if not isinstance(app, dict) or not isinstance(org, dict):
+            return {"identified": False}
+        misma_org = bool(org.get("id") and org["id"] == app.get("organizationId"))
+        distribucion = str(app.get("appType") or app.get("distribution") or "").strip()
+        # Shopify CLI >=5 en Dev Dashboard (BusinessPlatform) omite `appType` en `remoteApp`.
+        if not distribucion and misma_org and org.get("source") == "BusinessPlatform" and str(app.get("id") or "").startswith("gid://shopify/App/"):
+            distribucion = "custom"
+        return {
+            "client_id": str(app.get("apiKey") or "").strip(),
+            "name": str(app.get("title") or "").strip(),
+            "organization": str(org.get("businessName") or "").strip(),
+            "distribution": distribucion,
+            "identified": misma_org,
+        }
 
     def resolve_app(self, preferred_client_id: str | None) -> dict[str, Any]:
-        cid = preferred_client_id or os.environ.get("TARJETITAS_STAGING_CLIENT_ID", "").strip()
-        if GENERATED_TOML_PATH.exists():
-            r = self._cmd(["app", "info", "--config", "monetta-staging", "--json", "--no-input"])
-            if r.returncode == 0:
-                try:
-                    info = json.loads(r.stdout)
-                    return {
-                        "client_id": info.get("clientId") or cid,
-                        "name": info.get("name") or "Tarjetitas Monetta Staging",
-                        "organization": info.get("org") or "",
-                        "distribution": info.get("distribution") or "development",
-                    }
-                except json.JSONDecodeError:
-                    pass
-        if cid:
-            # Vincula la app dedicada de staging sin prompts globales
-            r = self._cmd([
-                "app", "config", "link", "--client-id", cid, "--file-name", "shopify.app.monetta-staging.toml",
-                "--force", "--no-input", "--json",
-            ])
-            if r.returncode == 0:
-                info = json.loads(r.stdout or "{}")
-                return {
-                    "client_id": info.get("clientId") or cid,
-                    "name": info.get("name") or "Tarjetitas Monetta Staging",
-                    "organization": info.get("org") or "",
-                    "distribution": "development",
-                }
+        if not preferred_client_id:
+            raise ConnectorBlockedError(
+                "app_staging_no_identificada",
+                "Falta el client_id aprobado de la app dedicada de Monetta staging.",
+                "Identifica la app en Shopify Dev Dashboard y usa TARJETITAS_STAGING_CLIENT_ID al reanudar.",
+            )
+        r = self._consultar_app(["app", "info"], preferred_client_id)
+        try:
+            info = json.loads(r.stdout)
+        except ValueError:
+            info = {}
+        if r.returncode in (0, 2) and isinstance(info, dict):
+            identidad = self._extraer_identidad_app(info)
+            if identidad.get("identified"):
+                return identidad
         raise ConnectorBlockedError(
-            "app_staging_no_vinculada",
-            "No se encontró una app de desarrollo dedicada ya vinculada en shopify-app/shopify.app.monetta-staging.toml.",
-            "Obtén el client_id de la app de desarrollo dedicada a Tarjetitas desde la sesión oficial de Shopify "
-            "o pásalo con TARJETITAS_STAGING_CLIENT_ID=<client_id> y vuelve a ejecutar `make monetta-connect`.",
+            "app_staging_no_identificada",
+            "Shopify CLI no devolvió una identidad remota verificable para la app dedicada.",
+            "Confirma el client_id, la organización y el tipo de app en Shopify Dev Dashboard.",
         )
 
-    def verify_target_store_in_org(self, target_store: str) -> dict[str, Any]:
-        # Verifica explícitamente el dominio exacto contra Shopify sin elegir nunca la primera tienda de una lista.
-        r = self._cmd([
-            "app", "execute", "--config", "monetta-staging", "--store", target_store,
-            "-q", "{ shop { myshopifyDomain name currencyCode } }", "--json", "--no-input",
-        ])
-        if r.returncode == 0:
-            try:
-                datos = json.loads(r.stdout)
-                shop = ((datos.get("data") or {}).get("shop") or {})
-                return {"myshopifyDomain": shop.get("myshopifyDomain"), "name": shop.get("name"), "ambiguous": False}
-            except json.JSONDecodeError:
-                pass
-        # Si la app aún no está instalada, validamos estrictamente que el destino pedido sea el canónico
-        # y la comprobación GraphQL real ocurrirá obligatoriamente en el paso 5 antes de declarar conexión.
-        if target_store != TARGET_STORE:
-            return {"myshopifyDomain": target_store, "ambiguous": True}
-        return {"myshopifyDomain": TARGET_STORE, "ambiguous": False, "pre_install": True}
+    def verify_target_store_in_org(self, target_store: str, client_id: str) -> dict[str, Any]:
+        try:
+            return self.graphql_verify(client_id, target_store)
+        except ConnectorBlockedError as exc:
+            raise ConnectorBlockedError(
+                "tienda_no_comprobada",
+                f"Shopify no confirmó la instalación de la app dedicada en {target_store}. {exc.mensaje}",
+                "Comprueba o instala la app dedicada en la tienda exacta desde Shopify Dev Dashboard. "
+                "Después reanuda la verificación.",
+            ) from exc
 
     def fetch_client_secret(self, client_id: str) -> str | None:
         env_secret = os.environ.get("TARJETITAS_STAGING_CLIENT_SECRET", "").strip()
         if env_secret:
             return env_secret
-        r = self._cmd(["app", "env", "show", "--config", "monetta-staging", "--json", "--no-input"])
-        if r.returncode == 0:
-            try:
-                datos = json.loads(r.stdout)
-                for key in ("SHOPIFY_API_SECRET", "clientSecret", "apiSecret"):
-                    if datos.get(key):
-                        return str(datos[key]).strip()
-            except json.JSONDecodeError:
-                pass
-            m = re.search(r"SHOPIFY_API_SECRET=([^\s\"']+)", r.stdout)
-            if m:
-                return m.group(1).strip()
-        if SECRETS_FILE.exists():
-            try:
-                sec = json.loads(SECRETS_FILE.read_text(encoding="utf-8"))
-                val = (sec.get("apps") or {}).get(client_id)
-                if val:
-                    return str(val).strip()
-            except (OSError, json.JSONDecodeError):
-                pass
+        r = self._consultar_app(["app", "env", "show"], client_id)
+        if r.returncode != 0:
+            return None
+        try:
+            datos = json.loads(r.stdout)
+        except ValueError:
+            return None
+        variables = datos.get("variables") if isinstance(datos, dict) else None
+        if not isinstance(variables, list):
+            return None
+        valores = {v.get("name"): v.get("value") for v in variables if isinstance(v, dict)}
+        if valores.get("SHOPIFY_API_KEY") == client_id:
+            return str(valores.get("SHOPIFY_API_SECRET") or "").strip() or None
         return None
 
     def deploy_config(self, toml_path: Path, client_id: str) -> dict[str, Any]:
-        val = self._cmd(["app", "config", "validate", "--config", "monetta-staging", "--no-input"])
+        base = ["--path", str(toml_path.parent), "--config", "monetta-staging", "--no-input"]
+        if leer_client_id_toml(toml_path) != client_id:
+            raise ConnectorBlockedError("toml_app_incorrecta", "El TOML aislado no coincide con la app verificada.")
+        val = self._cmd(["app", "config", "validate", *base])
         if val.returncode != 0:
             raise ConnectorBlockedError(
                 "toml_invalido",
@@ -766,7 +873,7 @@ class RealShopifyCliAdapter:
                 "Revisa shopify-app/shopify.app.monetta-staging.toml.template y vuelve a correr `make monetta-plan`.",
             )
         dep = self._cmd([
-            "app", "deploy", "--config", "monetta-staging", "--allow-updates", "--no-input", "--json",
+            "app", "deploy", *base, "--client-id", client_id, "--allow-updates", "--json",
         ], timeout=90)
         if dep.returncode != 0:
             err = (dep.stderr or dep.stdout).strip()
@@ -780,36 +887,46 @@ class RealShopifyCliAdapter:
         return {"ok": True}
 
     def check_or_prepare_install(self, client_id: str, store: str) -> dict[str, Any]:
-        panel_url = f"https://admin.shopify.com/store/{TARGET_STORE_HANDLE}/apps/{client_id}"
-        r = self._cmd([
-            "app", "execute", "--config", "monetta-staging", "--store", store,
-            "-q", "{ shop { myshopifyDomain } }", "--json", "--no-input",
-        ])
-        if r.returncode == 0:
-            return {"existing": True, "panel_url": panel_url}
-        install_url = f"https://{store}/admin/oauth/install_custom_app?client_id={client_id}"
-        return {"existing": False, "consent_required": True, "install_url": install_url, "panel_url": panel_url}
+        self.verify_target_store_in_org(store, client_id)
+        return {"existing": True, "panel_url": f"https://admin.shopify.com/store/{TARGET_STORE_HANDLE}/apps/{client_id}"}
 
     def graphql_verify(self, client_id: str, store: str) -> dict[str, Any]:
-        r = self._cmd([
-            "app", "execute", "--config", "monetta-staging", "--store", store,
-            "-q", Q_VERIFY_STORE, "--json", "--no-input",
-        ])
-        if r.returncode != 0:
+        store = validar_dominio_staging(store)
+        r = self._consultar_app(["app", "execute", "--store", store, "-q", Q_VERIFY_STORE], client_id)
+        try:
+            raw = json.loads(r.stdout)
+        except ValueError:
+            raw = {}
+        if r.returncode != 0 or not isinstance(raw, dict) or raw.get("errors"):
             raise ConnectorBlockedError(
                 "graphql_fallo",
-                f"No se pudo consultar la identidad por GraphQL en {store}: {(r.stderr or r.stdout)[:240]}",
-                "Verifica que la app esté instalada en monetta-staging.myshopify.com y reintenta.",
+                f"Falló la consulta de identidad en {store}.",
+                "Verifica que la app dedicada esté instalada y la sesión de Shopify CLI siga activa.",
             )
-        datos = json.loads(r.stdout or "{}").get("data") or {}
-        shop = datos.get("shop") or {}
-        inst = datos.get("currentAppInstallation") or {}
-        scopes = [s.get("handle") for s in (inst.get("accessScopes") or []) if s.get("handle")]
+        datos = raw.get("data")
+        shop = datos.get("shop") if isinstance(datos, dict) else None
+        inst = datos.get("currentAppInstallation") if isinstance(datos, dict) else None
+        app = inst.get("app") if isinstance(inst, dict) else None
+        scopes = inst.get("accessScopes") if isinstance(inst, dict) else None
+        if (
+            not isinstance(shop, dict)
+            or shop.get("myshopifyDomain") != store
+            or not shop.get("currencyCode")
+            or not isinstance(app, dict)
+            or app.get("apiKey") != client_id
+            or not isinstance(scopes, list)
+        ):
+            raise ConnectorBlockedError(
+                "graphql_identidad_incompleta",
+                "GraphQL no confirmó el dominio, la moneda, el client_id de la instalación y sus accesos.",
+                "Comprueba la app y la tienda en Shopify Dev Dashboard.",
+            )
         return {
-            "myshopifyDomain": shop.get("myshopifyDomain"),
+            "graphql_ok": True,
+            "myshopifyDomain": shop["myshopifyDomain"],
             "name": shop.get("name"),
-            "currencyCode": shop.get("currencyCode"),
-            "accessScopes": scopes,
+            "currencyCode": shop["currencyCode"],
+            "accessScopes": [s["handle"] for s in scopes if isinstance(s, dict) and s.get("handle")],
         }
 
 
@@ -818,6 +935,8 @@ class RealStagingBackendAdapter:
 
     def __init__(self, port: int = 8766):
         self.port = port
+        self._current_run_id: str = ""
+        self._current_started_at: str = ""
 
     def _http_get_json(self, url: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
         req = urllib.request.Request(url, method="GET", headers=headers or {})
@@ -829,60 +948,66 @@ class RealStagingBackendAdapter:
         except Exception as exc:  # noqa: BLE001
             return 0, {"error": str(exc)}
 
+    def _salud_staging(self, url: str, run_id: str) -> bool:
+        st, salud = self._http_get_json(f"{url}/api/salud")
+        return (
+            st == 200
+            and isinstance(salud, dict)
+            and salud.get("entorno") == "staging"
+            and salud.get("run_id") == run_id
+            and salud.get("tiendas_autorizadas") == [TARGET_STORE]
+            and salud.get("staging_solo_lectura") is True
+            and all(salud.get(campo) is False for campo in (
+                "demo_habilitado", "operacion_real_habilitada", "cobro_real_habilitado", "emision_real_habilitada",
+            ))
+        )
+
     def ensure_https_backend(self, client_id: str, client_secret: str) -> dict[str, Any]:
-        # 1) Si ya existe un endpoint dedicado de staging autorizado, validar su identidad y usarlo.
         dedicado = os.environ.get("TARJETITAS_STAGING_URL", "").strip().rstrip("/")
         if dedicado:
-            if not dedicado.startswith("https://"):
-                raise ConnectorBlockedError("backend_no_https", "TARJETITAS_STAGING_URL debe usar https://")
-            st, salud = self._http_get_json(f"{dedicado}/api/salud")
-            if st != 200 or salud.get("entorno") != "staging":
+            origen = urlsplit(dedicado)
+            if (origen.scheme != "https" or not origen.hostname or origen.hostname in FORBIDDEN_STORES
+                    or origen.username or origen.password or origen.path or origen.query or origen.fragment):
                 raise ConnectorBlockedError(
-                    "endpoint_staging_invalido",
-                    f"El endpoint dedicado {dedicado} no respondió salud de staging válida (HTTP {st}).",
-                    "Verifica TARJETITAS_STAGING_URL o déjala vacía para usar el servidor local con túnel HTTPS.",
+                    "backend_no_https", "Usa un origen HTTPS dedicado que enrute hacia el backend local de staging.",
                 )
-            return {
-                "backend_url": dedicado,
-                "demo_habilitado": bool(salud.get("demo_habilitado")),
-                "operacion_real_habilitada": bool(salud.get("operacion_real_habilitada")),
-                "proceso_local": {"tipo": "endpoint_staging_dedicado", "url": dedicado},
-            }
-
-        # 2) Ruta local sin AWS ni pey: guardar secreto en archivo 0600 efímero (nunca en CLI ni git)
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        SECRETS_FILE.write_text(json.dumps({
-            "apps": {client_id: client_secret},
-            "llave_codigos": hashlib.sha256(f"staging-{client_id}".encode()).hexdigest(),
-            "pey": {},
-        }), encoding="utf-8")
-        os.chmod(SECRETS_FILE, 0o600)
-
-        # Reutilizar si ya está corriendo un proceso sano
-        if RUNTIME_FILE.exists():
+        local_url = f"http://127.0.0.1:{self.port}"
+        if RUNTIME_FILE.is_file():
             try:
                 rt = json.loads(RUNTIME_FILE.read_text(encoding="utf-8"))
-                url_prev = str(rt.get("backend_url") or "")
-                if url_prev.startswith("https://"):
-                    st, salud = self._http_get_json(f"{url_prev}/api/salud")
-                    if st == 200 and salud.get("entorno") == "staging":
-                        return {
-                            "backend_url": url_prev,
-                            "demo_habilitado": bool(salud.get("demo_habilitado")),
-                            "operacion_real_habilitada": bool(salud.get("operacion_real_habilitada")),
-                            "proceso_local": rt,
-                        }
-            except (OSError, json.JSONDecodeError):
-                pass
+            except (OSError, ValueError):
+                rt = {}
+            url_prev = str(rt.get("backend_url") or "")
+            run_prev = str(rt.get("run_id") or "")
+            if (
+                rt.get("client_id") == client_id and rt.get("local_url") == local_url
+                and str(rt.get("url_dedicada") or "") == dedicado and rt.get("started_at")
+                and url_prev.startswith("https://") and run_prev
+                and self._salud_staging(local_url, run_prev) and self._salud_staging(url_prev, run_prev)
+            ):
+                self._current_run_id = run_prev
+                self._current_started_at = rt["started_at"]
+                return self._backend_desde_runtime(rt)
+            raise ConnectorBlockedError(
+                "runtime_staging_no_verificado",
+                "El backend anterior no confirmó la identidad y las guardas de esta ejecución.",
+                "Detén ese ciclo con `make monetta-stop` y vuelve a iniciar la vista previa.",
+            )
 
-        # Iniciar servidor local en modo staging estricto (solo loopback)
-        py = str(REPO_ROOT / "backend" / ".venv" / "bin" / "python")
-        if not Path(py).exists():
-            py = sys.executable
+        if not dedicado and not shutil.which("cloudflared"):
+            raise ConnectorBlockedError("falta_cloudflared", "Instala cloudflared para exponer el backend local por HTTPS.")
+
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        proof_file = STATE_DIR / "session-proof.json"
+        proof_file.unlink(missing_ok=True)
+        self._current_run_id = secrets.token_hex(16)
+        self._current_started_at = ahora_iso()
+        py = REPO_ROOT / "backend" / ".venv" / "bin" / "python"
         env_srv = {
             **os.environ,
             "PYTHONPATH": str(BACKEND_SRC),
             "TARJETITAS_ENTORNO": "staging",
+            "ENTORNO": "staging",
             "STAGING_SOLO_LECTURA": "1",
             "OPERACION_REAL_HABILITADA": "0",
             "COBRO_REAL_HABILITADO": "0",
@@ -890,65 +1015,88 @@ class RealStagingBackendAdapter:
             "DEMO_HABILITADO": "0",
             "TIENDAS_AUTORIZADAS": TARGET_STORE,
             "TARJETITAS_STAGING_SECRETS_FILE": str(SECRETS_FILE),
-            "TARJETITAS_STAGING_PROOF_FILE": str(STATE_DIR / "session-proof.json"),
+            "TARJETITAS_STAGING_PROOF_FILE": str(proof_file),
+            "TARJETITAS_STAGING_RUN_ID": self._current_run_id,
         }
-        srv_log = open(STATE_DIR / "server.log", "ab")
-        srv_proc = subprocess.Popen(
-            [py, "-m", "tarjetitas.servidor_local", "--modo", "staging", "--host", "127.0.0.1", "--port", str(self.port)],
-            cwd=str(REPO_ROOT), env=env_srv, stdout=srv_log, stderr=srv_log, start_new_session=True,
-        )
+        env_srv.pop("TARJETITAS_STAGING_CLIENT_SECRET", None)
+        srv_proc = tun_proc = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=STATE_DIR, delete=False) as cred:
+                secreto_temporal = Path(cred.name)
+                try:
+                    json.dump({"apps": {client_id: client_secret}, "pey": {}}, cred)
+                    cred.flush()
+                    secreto_temporal.replace(SECRETS_FILE)
+                finally:
+                    secreto_temporal.unlink(missing_ok=True)
+            with (STATE_DIR / "server.log").open("ab") as srv_log:
+                srv_proc = subprocess.Popen(
+                    [str(py) if py.exists() else sys.executable, "-m", "tarjetitas.servidor_local",
+                     "--modo", "staging", "--host", "127.0.0.1", "--port", str(self.port)],
+                    cwd=REPO_ROOT, env=env_srv, stdout=srv_log, stderr=srv_log, start_new_session=True,
+                )
+            for _ in range(30):
+                if self._salud_staging(local_url, self._current_run_id):
+                    break
+                time.sleep(0.2)
+            else:
+                raise ConnectorBlockedError("servidor_local_fallo", "El servidor local no confirmó las guardas de staging.")
 
-        # Esperar salud local
-        local_ok = False
-        for _ in range(30):
-            st, salud = self._http_get_json(f"http://127.0.0.1:{self.port}/api/salud")
-            if st == 200 and salud.get("entorno") == "staging":
-                local_ok = True
-                break
-            time.sleep(0.2)
-        if not local_ok:
-            srv_proc.terminate()
-            raise ConnectorBlockedError("servidor_local_fallo", "No arrancó el servidor local de staging en loopback.")
+            backend_url = dedicado
+            if not dedicado:
+                tun_log_path = STATE_DIR / "tunnel.log"
+                with tun_log_path.open("wb") as tun_log:
+                    tun_proc = subprocess.Popen(
+                        ["cloudflared", "tunnel", "--no-autoupdate", "--url", local_url],
+                        cwd=REPO_ROOT, stdout=tun_log, stderr=tun_log, start_new_session=True,
+                    )
+                for _ in range(50):
+                    time.sleep(0.3)
+                    txt = tun_log_path.read_text(encoding="utf-8", errors="ignore")
+                    enlace = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", txt)
+                    if enlace:
+                        backend_url = enlace.group(0)
+                        break
 
-        # Abrir túnel HTTPS temporal con cloudflared (solo apunta al loopback staging)
-        if not shutil.which("cloudflared"):
-            srv_proc.terminate()
-            raise ConnectorBlockedError(
-                "falta_cloudflared",
-                "No se encontró `cloudflared` para exponer el backend local por HTTPS.",
-                "Instala cloudflared o define TARJETITAS_STAGING_URL con un endpoint HTTPS dedicado de staging.",
-            )
-        tun_log_path = STATE_DIR / "tunnel.log"
-        tun_log = open(tun_log_path, "wb")
-        tun_proc = subprocess.Popen(
-            ["cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"],
-            cwd=str(REPO_ROOT), stdout=tun_log, stderr=tun_log, start_new_session=True,
-        )
-        tunnel_url = ""
-        for _ in range(50):
-            time.sleep(0.3)
-            txt = tun_log_path.read_text(encoding="utf-8", errors="ignore")
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", txt)
-            if m:
-                tunnel_url = m.group(0)
-                break
-        if not tunnel_url:
-            tun_proc.terminate()
-            srv_proc.terminate()
-            raise ConnectorBlockedError("tunel_fallo", "No se obtuvo una URL HTTPS temporal de cloudflared.")
+            https_ok = False
+            if backend_url:
+                for _ in range(6):
+                    if self._salud_staging(backend_url, self._current_run_id):
+                        https_ok = True
+                        break
+                    time.sleep(0.5)
+            if not https_ok:
+                raise ConnectorBlockedError(
+                    "endpoint_staging_invalido",
+                    "El acceso HTTPS no llegó al servidor local con el run_id y las guardas esperadas.",
+                    "Comprueba el túnel o que la URL dedicada reenvíe al puerto local de staging.",
+                )
 
-        rt = {
-            "tipo": "local_staging_con_tunel_temporal",
-            "backend_url": tunnel_url,
-            "local_url": f"http://127.0.0.1:{self.port}",
-            "server_pid": srv_proc.pid,
-            "tunnel_pid": tun_proc.pid,
-            "detener": "make monetta-stop",
-            "reiniciar": "make monetta-stop && make monetta-connect",
-        }
-        RUNTIME_FILE.write_text(json.dumps(rt, indent=2) + "\n", encoding="utf-8")
+            rt = {
+                "tipo": "local_staging_https",
+                "client_id": client_id,
+                "run_id": self._current_run_id,
+                "started_at": self._current_started_at,
+                "backend_url": backend_url,
+                "url_dedicada": dedicado,
+                "local_url": local_url,
+                "server_pid": srv_proc.pid,
+                "tunnel_pid": tun_proc.pid if tun_proc else None,
+            }
+            RUNTIME_FILE.write_text(json.dumps(rt, indent=2) + "\n", encoding="utf-8")
+            return self._backend_desde_runtime(rt)
+        except Exception:
+            for proceso in (tun_proc, srv_proc):
+                if proceso is not None and proceso.poll() is None:
+                    proceso.terminate()
+            SECRETS_FILE.unlink(missing_ok=True)
+            raise
+
+    @staticmethod
+    def _backend_desde_runtime(rt: dict[str, Any]) -> dict[str, Any]:
         return {
-            "backend_url": tunnel_url,
+            "run_id": rt["run_id"],
+            "backend_url": rt["backend_url"],
             "demo_habilitado": False,
             "operacion_real_habilitada": False,
             "proceso_local": rt,
@@ -979,10 +1127,28 @@ class RealStagingBackendAdapter:
             proof = json.loads(proof_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {"ok": False, "pending_browser_open": True}
-        if proof.get("tienda") != store or proof.get("client_id") != client_id:
-            return {"ok": False, "error": f"Sesión registrada para {proof.get('tienda')!r}, no para {store}."}
+        if not isinstance(proof, dict) or proof.get("tienda") != store or proof.get("client_id") != client_id:
+            return {"ok": False, "error": "La evidencia no corresponde a la tienda y la app verificadas."}
+        if not self._current_run_id or proof.get("run_id") != self._current_run_id:
+            return {"ok": False, "stale_session": True, "error": "La evidencia pertenece a otro backend de staging."}
+        if proof.get("vista_previa_ok") is not True or proof.get("graphql_ok") is not True:
+            return {"ok": False, "pending_browser_open": True}
+        try:
+            ahora = datetime.fromisoformat(ahora_iso())
+            inicio = datetime.fromisoformat(self._current_started_at)
+            pruebas = [datetime.fromisoformat(proof[clave]) for clave in ("graphql_en", "vista_previa_en")]
+            vigente = all(
+                instante >= inicio and 0 <= (ahora - instante).total_seconds() <= SESSION_PROOF_MAX_AGE
+                for instante in pruebas
+            )
+        except (KeyError, TypeError, ValueError):
+            vigente = False
+        if not vigente:
+            return {"ok": False, "stale_session": True, "error": "La comprobación del panel o la vista previa caducó."}
         return {
-            "ok": bool(proof.get("token_exchange_ok")),
+            "ok": proof.get("token_exchange_ok") is True,
+            "run_id": proof.get("run_id"),
+            "graphql_ok": bool(proof.get("graphql_ok")),
             "tienda_api": proof.get("tienda"),
             "vista_previa_ok": bool(proof.get("vista_previa_ok")),
             "escrituras_comerciales": int(proof.get("escrituras_comerciales", 0)),
@@ -1012,6 +1178,7 @@ def detener_procesos_locales() -> dict[str, Any]:
             pass
         RUNTIME_FILE.unlink(missing_ok=True)
     SECRETS_FILE.unlink(missing_ok=True)
+    (STATE_DIR / "session-proof.json").unlink(missing_ok=True)
     return {"detenidos": detenidos, "secretos_efimeros_borrados": True}
 
 
@@ -1178,9 +1345,12 @@ class SimulatedShopifyAdapter:
         currency: str = "MXN",
         existing_install: bool = False,
         require_approval: bool = False,
+        graphql_ok: bool = True,
+        graphql_errors: list[str] | None = None,
+        omit_access_scopes: bool = False,
     ):
         self.authenticated = authenticated
-        self.app_info = app_info or {
+        self.app_info = dict(app_info) if app_info is not None else {
             "client_id": "sim-client-monetta-staging-001",
             "name": "Tarjetitas Monetta Staging",
             "organization": "Org Staging Simulada",
@@ -1192,6 +1362,9 @@ class SimulatedShopifyAdapter:
         self.currency = currency
         self.existing_install = existing_install
         self.require_approval = require_approval
+        self.graphql_ok = graphql_ok
+        self.graphql_errors = list(graphql_errors) if graphql_errors else None
+        self.omit_access_scopes = omit_access_scopes
         self.writes: list[str] = []
         self.deploys: list[str] = []
 
@@ -1203,7 +1376,7 @@ class SimulatedShopifyAdapter:
     def resolve_app(self, preferred_client_id: str | None) -> dict[str, Any]:
         return dict(self.app_info)
 
-    def verify_target_store_in_org(self, target_store: str) -> dict[str, Any]:
+    def verify_target_store_in_org(self, target_store: str, client_id: str) -> dict[str, Any]:
         return {"myshopifyDomain": self.store_domain, "name": "Monetta Staging", "ambiguous": False}
 
     def fetch_client_secret(self, client_id: str) -> str | None:
@@ -1225,28 +1398,48 @@ class SimulatedShopifyAdapter:
         return {"existing": False, "panel_url": panel_url}
 
     def graphql_verify(self, client_id: str, store: str) -> dict[str, Any]:
-        return {
+        salida: dict[str, Any] = {
+            "graphql_ok": self.graphql_ok,
             "myshopifyDomain": self.store_domain,
             "name": "Monetta Staging",
             "currencyCode": self.currency,
-            "accessScopes": list(self.scopes),
+            "accessScopes": None if self.omit_access_scopes else list(self.scopes),
         }
+        if self.graphql_errors:
+            salida["errors"] = list(self.graphql_errors)
+        return salida
 
 
 class SimulatedBackendAdapter:
     """Usa los módulos reales de tarjetitas (shopify.py, dominio.py, servicio.py) sin red externa."""
 
-    def __init__(self, *, backend_url: str = "https://staging-sim-1.ejemplo.invalid", expired_token: bool = False):
+    def __init__(
+        self,
+        *,
+        backend_url: str = "https://staging-sim-1.ejemplo.invalid",
+        expired_token: bool = False,
+        stale_session: bool = False,
+        graphql_ok: bool = True,
+        run_id: str | None = None,
+        previous_run_id: str = "sim-run-anterior",
+    ):
         self.backend_url = backend_url
         self.expired_token = expired_token
+        self.stale_session = stale_session
+        self.graphql_ok = graphql_ok
+        self.run_id = run_id
+        self.previous_run_id = previous_run_id
+        self._active_run_id = ""
         self.panel_probes = 0
 
     def ensure_https_backend(self, client_id: str, client_secret: str) -> dict[str, Any]:
+        self._active_run_id = self.run_id or f"sim-run-{secrets.token_hex(4)}"
         return {
+            "run_id": self._active_run_id,
             "backend_url": self.backend_url,
             "demo_habilitado": False,
             "operacion_real_habilitada": False,
-            "proceso_local": {"tipo": "simulado", "backend_url": self.backend_url},
+            "proceso_local": {"tipo": "simulado", "backend_url": self.backend_url, "run_id": self._active_run_id},
         }
 
     def probe_panel_html(self, backend_url: str, client_id: str) -> dict[str, Any]:
@@ -1287,6 +1480,9 @@ class SimulatedBackendAdapter:
         vista_ok = (cid == client_id and montos == [3334, 3333, 3333] and res["tarifa"] == 4500)
         return {
             "ok": True,
+            "run_id": self.previous_run_id if self.stale_session else self._active_run_id,
+            "stale_session": self.stale_session,
+            "graphql_ok": self.graphql_ok,
             "tienda_api": tienda,
             "vista_previa_ok": vista_ok,
             "escrituras_comerciales": 0,
@@ -1387,7 +1583,10 @@ def ejecutar_pruebas_relevo() -> tuple[int, dict[str, Any]]:
             # 6. App de producción bloqueada -> cero escrituras
             stp, tomlp = nuevo_entorno("app_prod")
             shp = SimulatedShopifyAdapter(app_info={
-                "client_id": "prod-cid-999", "name": "Tarjetitas Prod Monetta", "distribution": "custom",
+                "client_id": "prod-cid-999",
+                "name": "Tarjetitas Prod Monetta",
+                "organization": "Org Staging Simulada",
+                "distribution": "custom",
             })
             repp = MonettaStagingOrchestrator(shp, bk, stp, generated_toml_path=tomlp).ejecutar().a_dict()
             okp = repp["estado_conexion"] == "bloqueado" and len(shp.writes) == 0 and not tomlp.exists()
@@ -1434,6 +1633,94 @@ def ejecutar_pruebas_relevo() -> tuple[int, dict[str, Any]]:
                 bloqueado_sin_flag and bloqueado_sin_env,
                 "Falla de forma segura sin env y sin flag explícito.",
             )
+
+            # 11. Identidad de app ausente -> bloqueado ANTES de escribir configuración
+            casos_ausente = [
+                ("sin_nombre", {"client_id": "sim-1", "name": "", "organization": "Org", "distribution": "development"}),
+                ("sin_org", {"client_id": "sim-1", "name": "Tarjetitas Dev", "organization": "", "distribution": "development"}),
+                ("sin_distribucion", {"client_id": "sim-1", "name": "Tarjetitas Dev", "organization": "Org", "distribution": ""}),
+            ]
+            ok_ausente = True
+            for sub_id, info_bad in casos_ausente:
+                sta, tomla = nuevo_entorno(f"app_ausente_{sub_id}")
+                sha = SimulatedShopifyAdapter(app_info=info_bad)
+                repa = MonettaStagingOrchestrator(sha, bk, sta, generated_toml_path=tomla).ejecutar().a_dict()
+                if repa["estado_conexion"] != "bloqueado" or len(sha.writes) != 0 or tomla.exists():
+                    ok_ausente = False
+            registrar("11_identidad_app_ausente", ok_ausente, "Rechaza identidad incompleta sin escribir TOML.")
+
+            # 12. Identidad de app incorrecta (client_id distinto, pública o asignada a otra tienda) -> cero escrituras
+            sti1, tomli1 = nuevo_entorno("app_id_distinto")
+            shi1 = SimulatedShopifyAdapter()
+            repi1 = MonettaStagingOrchestrator(shi1, bk, sti1, generated_toml_path=tomli1).ejecutar(
+                preferred_client_id="otro-client-id-esperado"
+            ).a_dict()
+            sti2, tomli2 = nuevo_entorno("app_publica")
+            shi2 = SimulatedShopifyAdapter(app_info={
+                "client_id": "sim-pub-1", "name": "Tarjetitas Staging",
+                "organization": "Org", "distribution": "public",
+            })
+            repi2 = MonettaStagingOrchestrator(shi2, bk, sti2, generated_toml_path=tomli2).ejecutar().a_dict()
+            sti3, tomli3 = nuevo_entorno("app_otra_tienda")
+            shi3 = SimulatedShopifyAdapter(app_info={
+                "client_id": "sim-otra-1", "name": "Tarjetitas Staging",
+                "organization": "Org", "distribution": "development",
+                "assigned_store": "otra-tienda.myshopify.com",
+            })
+            repi3 = MonettaStagingOrchestrator(shi3, bk, sti3, generated_toml_path=tomli3).ejecutar().a_dict()
+            ok_inc = (
+                repi1["estado_conexion"] == "bloqueado" and not tomli1.exists() and len(shi1.writes) == 0
+                and repi2["estado_conexion"] == "bloqueado" and not tomli2.exists() and len(shi2.writes) == 0
+                and repi3["estado_conexion"] == "bloqueado" and not tomli3.exists() and len(shi3.writes) == 0
+            )
+            registrar("12_identidad_app_incorrecta", ok_inc, "Bloquea client_id distinto, app pública y app de otra tienda.")
+
+            # 13. Sesión anterior (stale_session / run_id distinto) -> rechazada
+            st_prev, toml_prev = nuevo_entorno("sesion_anterior")
+            sh_prev = SimulatedShopifyAdapter()
+            bk_prev = SimulatedBackendAdapter(stale_session=True)
+            rep_prev = MonettaStagingOrchestrator(sh_prev, bk_prev, st_prev, generated_toml_path=toml_prev).ejecutar().a_dict()
+            ok_prev = rep_prev["estado_conexion"] == "pendiente_apertura_panel" and rep_prev["conexion_real"] is False
+            registrar("13_sesion_anterior_rechazada", ok_prev, f"estado={rep_prev['estado_conexion']}")
+
+            # 14. Comprobación GraphQL ausente/inefectiva -> rechazada
+            stg1, tomlg1 = nuevo_entorno("gql_sesion_false")
+            repg1 = MonettaStagingOrchestrator(
+                SimulatedShopifyAdapter(), SimulatedBackendAdapter(graphql_ok=False), stg1, generated_toml_path=tomlg1
+            ).ejecutar().a_dict()
+            stg2, tomlg2 = nuevo_entorno("gql_cli_fallo")
+            repg2 = MonettaStagingOrchestrator(
+                SimulatedShopifyAdapter(graphql_ok=False, graphql_errors=["Access denied"]),
+                bk, stg2, generated_toml_path=tomlg2,
+            ).ejecutar().a_dict()
+            stg3, tomlg3 = nuevo_entorno("gql_sin_scopes")
+            repg3 = MonettaStagingOrchestrator(
+                SimulatedShopifyAdapter(omit_access_scopes=True), bk, stg3, generated_toml_path=tomlg3,
+            ).ejecutar().a_dict()
+            ok_gql = (
+                repg1["estado_conexion"] == "bloqueado" and repg1["conexion_real"] is False
+                and repg2["estado_conexion"] == "bloqueado" and repg2["conexion_real"] is False
+                and repg3["estado_conexion"] == "bloqueado" and repg3["conexion_real"] is False
+            )
+            registrar("14_graphql_inefectivo_rechazado", ok_gql, "Exige comprobación GraphQL efectiva en sesión y CLI.")
+
+            # 15. Caso válido: identidad positiva, sesión de ejecución actual y GraphQL efectivo
+            st_ok, toml_ok = nuevo_entorno("caso_valido")
+            sh_ok = SimulatedShopifyAdapter()
+            bk_ok = SimulatedBackendAdapter()
+            rep_ok = MonettaStagingOrchestrator(sh_ok, bk_ok, st_ok, generated_toml_path=toml_ok).ejecutar(
+                preferred_client_id="sim-client-monetta-staging-001"
+            ).a_dict()
+            ok_valido = (
+                rep_ok["estado_conexion"] == "integracion_lista_para_ensayo"
+                and rep_ok["conexion_real"] is False
+                and rep_ok["tienda_comprobada"] == TARGET_STORE
+                and rep_ok["moneda"] == "MXN"
+                and "write_gift_cards" in rep_ok["permisos_efectivos"]
+                and rep_ok["escrituras_comerciales"] == 0
+                and toml_ok.exists()
+            )
+            registrar("15_caso_valido_completo", ok_valido, f"estado={rep_ok['estado_conexion']}")
 
     fallos = [r for r in resultados if not r["ok"]]
     resumen = {

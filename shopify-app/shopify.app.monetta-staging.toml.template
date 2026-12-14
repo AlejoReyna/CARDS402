@@ -1,5 +1,5 @@
 # Plantilla exclusiva de Monetta Staging (monetta-staging.myshopify.com).
-# scripts/monetta_connector.py genera shopify-app/shopify.app.monetta-staging.toml (ignorado por git)
+# scripts/monetta_connector.py genera .monetta-staging/shopify-app/shopify.app.monetta-staging.toml (ignorado por git)
 # con el client_id real de la app de desarrollo dedicada y la URL HTTPS vigente.
 # Nunca apuntar esta plantilla ni el conector de staging a producción (monetta.mx).
 

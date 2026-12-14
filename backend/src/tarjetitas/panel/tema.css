@@ -985,6 +985,10 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   gap: 16px;
   align-items: start;
 }
+.tt-delivery-split > * {
+  min-width: 0;
+  max-width: 100%;
+}
 .tt-preview-aside {
   background: var(--tt-surface-sub);
   border: 1px solid var(--tt-border);
@@ -993,6 +997,10 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .tt-aside-tabs {
   display: flex;
@@ -1116,11 +1124,96 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   overflow-x: auto;
   white-space: pre;
   max-height: 220px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 /* ==========================================================================
-   Personalización de marca con vista previa en vivo (Sección 14)
+   Editor de marca / diseño de tarjeta (compartido index + demo)
+   La tarjeta es la protagonista; en móvil una sola columna con etapa primero.
    ========================================================================== */
+.tt-field-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tt-ink);
+  margin-bottom: 6px;
+}
+.tt-checkline { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 32px; }
+.tt-checkline input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0; }
+#editor-tarjeta [hidden] { display: none !important; }
+.tt-solo-movil { display: none; }
+#btn-disenar-tarjeta { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
+#diseno-miniatura { width: 72px; height: 45px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.18); flex: none; }
+.tt-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1.4fr);
+  gap: 18px;
+  align-items: start;
+}
+.tt-editor-controls { display: grid; gap: 16px; align-content: start; }
+.tt-editor-stage {
+  background: var(--tt-surface-sub);
+  border: 1px solid var(--tt-border-soft);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  position: sticky;
+  top: 12px;
+}
+.tt-editor-switch {
+  display: flex; gap: 2px; flex-wrap: wrap; justify-content: center;
+  background: #e6e6e5; border-radius: 999px; padding: 3px;
+}
+.tt-editor-switch button {
+  border: 0; background: transparent; border-radius: 999px; padding: 7px 16px;
+  font-size: 13px; font-weight: 550; color: var(--tt-muted); cursor: pointer; min-height: 34px;
+}
+.tt-editor-switch button[aria-pressed="true"] { background: var(--tt-surface); color: var(--tt-ink); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.tt-editor-device { width: 100%; max-width: 560px; }
+.tt-editor-device.es-movil {
+  max-width: 300px; background: var(--tt-surface); border: 1px solid var(--tt-border);
+  border-radius: 26px; padding: 18px 14px 16px; box-shadow: 0 8px 21px rgba(0,0,0,.08); text-align: center;
+}
+.tt-editor-device canvas#diseno-canvas {
+  width: 100%; height: auto; display: block; border-radius: 10px;
+  box-shadow: 0 16px 24px -11px rgba(23,20,27,.35), 0 2px 4px rgba(23,20,27,.12);
+}
+.tt-editor-saludo-movil { font-size: 16px; font-weight: 600; margin-bottom: 12px; overflow-wrap: anywhere; }
+.tt-editor-msg { margin: 14px auto 10px; max-width: 240px; font-size: 13px; overflow-wrap: anywhere; }
+.tt-editor-codigo {
+  font-family: var(--tt-font-mono); font-weight: 600; letter-spacing: .5px; font-size: 14px;
+  background: var(--tt-surface-sub); border-radius: 10px; padding: 10px 6px; margin-bottom: 10px;
+}
+.tt-editor-personas { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.tt-editor-personas button { min-height: 36px; }
+.tt-editor-personas button[aria-pressed="true"] { background: var(--tt-primary); color: var(--tt-primary-ink); border-color: var(--tt-primary); }
+.tt-editor-lote { width: 100%; display: grid; gap: 12px; }
+.tt-editor-lote .tt-editor-lote-item { display: grid; grid-template-columns: minmax(120px, 42%) 1fr; gap: 14px; align-items: center; font-size: 13px; overflow-wrap: anywhere; }
+.tt-editor-lote canvas { width: 100%; height: auto; border-radius: 8px; display: block; }
+.tt-editor-thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tt-editor-thumbs button {
+  background: transparent; border: 0; padding: 0; cursor: pointer; color: var(--tt-muted);
+  display: grid; gap: 5px; font-size: 12px; text-align: center; min-height: 44px;
+}
+.tt-editor-thumbs button canvas { width: 100%; height: auto; display: block; border-radius: 6px; }
+.tt-editor-thumbs button[aria-pressed="true"] { color: var(--tt-ink); font-weight: 650; }
+.tt-editor-thumbs button[aria-pressed="true"] canvas { outline: 2px solid var(--tt-ink); outline-offset: 2px; }
+.tt-editor-paletas { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 10px; }
+.tt-editor-paletas button {
+  border: 0; padding: 0; min-height: 30px; border-radius: 7px; overflow: hidden; cursor: pointer;
+  display: flex; background: transparent;
+}
+.tt-editor-paletas button span { flex: 1; height: 30px; }
+.tt-editor-paletas button[aria-pressed="true"] { outline: 2px solid var(--tt-ink); outline-offset: 2px; }
+.tt-editor-colores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tt-editor-colores label { display: grid; gap: 4px; font-size: 12px; color: var(--tt-muted); }
+.tt-editor-colores input[type="color"] { width: 100%; height: 34px; border: 1px solid var(--tt-border); border-radius: 8px; padding: 3px; background: var(--tt-surface); cursor: pointer; }
+.tt-editor-colores input[type="text"] { width: 100%; font-family: var(--tt-font-mono); font-size: 12px; text-transform: uppercase; }
 .tt-brand-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(240px, 320px);
@@ -1205,7 +1298,10 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   .tt-preview-panel,
   .tt-codi-stage,
   .tt-delivery-split,
-  .tt-brand-grid { grid-template-columns: 1fr; }
+  .tt-brand-grid { grid-template-columns: minmax(0, 1fr); }
+  .tt-editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .tt-editor-stage { order: -1; position: static; }
+  .tt-solo-movil { display: inline-flex; }
 }
 
 @media (max-width: 520px) {
@@ -1216,6 +1312,12 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   .tt-proof-metric { flex: 1 1 85px; min-width: 0; padding: 8px 8px; }
   .tt-bank-actions { grid-template-columns: 1fr; }
   .tt-phone-frame iframe { height: 500px; }
+  .tt-editor-lote .tt-editor-lote-item { grid-template-columns: 1fr; }
+  .tt-editor-stage { padding: 12px; }
+}
+@media (pointer: coarse) {
+  .tt-editor-switch button, .tt-editor-personas button, .tt-editor-paletas button,
+  .tt-editor-paletas button span { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
