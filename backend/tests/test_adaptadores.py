@@ -128,8 +128,12 @@ def _t():
 
 
 def test_gift_card_create_envia_monto_en_mxn_y_codigo():
-    admin = AdminFalso([{"giftCardCreate": {"giftCard": {"id": "gid://shopify/GiftCard/1", "lastCharacters": "NPQR"},
-                                            "userErrors": []}}])
+    admin = AdminFalso([{"giftCardCreate": {"giftCard": {
+        "id": "gid://shopify/GiftCard/1",
+        "lastCharacters": "NPQR",
+        "note": "Tarjetitas lote L1 #2",
+        "initialValue": {"amount": "50.00", "currencyCode": "MXN"},
+    }, "userErrors": []}}])
     r = EmisorGiftCardApi(admin).emitir(_t())
     entrada = admin.llamadas[0][1]["input"]
     assert entrada == {"initialAmount": {"amount": "50.00", "currencyCode": "MXN"}, "code": "ABCDEFGHJKLMNPQR",

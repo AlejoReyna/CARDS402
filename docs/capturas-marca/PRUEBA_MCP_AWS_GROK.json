@@ -1,0 +1,175 @@
+{
+  "fecha_utc": "2026-12-14T06:30:04.701015+00:00",
+  "mcp_url": "https://zm93rnr8g4.execute-api.us-east-2.amazonaws.com/mcp",
+  "tienda": "monetta-staging.myshopify.com",
+  "agente": "Grok (diseño propuesto en esta prueba)",
+  "pasos": [
+    {
+      "paso": "initialize",
+      "server": {
+        "name": "tarjetitas-disenador",
+        "version": ""
+      }
+    },
+    {
+      "paso": "tools/list",
+      "herramientas": [
+        "opciones_diseno",
+        "validar_diseno",
+        "proponer_diseno",
+        "paleta_desde_imagen",
+        "vista_previa",
+        "generar_fondo",
+        "guardar_borrador"
+      ]
+    },
+    {
+      "paso": "opciones_diseno",
+      "muestra": {
+        "plantillas": [
+          "orbita",
+          "jardin",
+          "fiesta",
+          "sello"
+        ]
+      }
+    },
+    {
+      "paso": "proponer_diseno",
+      "resultado": {
+        "descripcion": "Tarjeta de regalo cálida para cafetería Monetta staging: tonos chocolate y crema, elegante, sin elementos navideños, dedicatoria corta.",
+        "variantes": [
+          {
+            "valido": true,
+            "diseno": {
+              "version": 1,
+              "nombre_visible": "Monetta",
+              "plantilla": "sello",
+              "tipografia": "elegante",
+              "paleta": [
+                "#2C1810",
+                "#8B5A3C",
+                "#F5E6D3"
+              ],
+              "logo": {
+                "presente": false,
+                "activo_id": null,
+                "base": "clara"
+              },
+              "fondo": {
+                "presente": false,
+                "activo_id": null,
+                "pos_x": 50,
+                "pos_y": 50,
+                "limpio": true
+              },
+              "dedicatoria": "Gracias por elegirnos — un detalle para ti."
+            },
+            "ajustes": [],
+            "contraste": {
+              "color_base": "#2C1810",
+              "tinta": "#FFFFFF",
+              "ratio": 16.86,
+              "cumple_wcag_aa": true
+            }
+          }
+        ],
+        "nota": "El servidor no invocó ningún LLM; solo validó y normalizó las propuestas."
+      }
+    },
+    {
+      "paso": "validar_diseno",
+      "resultado": {
+        "ok": true,
+        "diseno": {
+          "version": 1,
+          "nombre_visible": "Monetta",
+          "plantilla": "sello",
+          "tipografia": "elegante",
+          "paleta": [
+            "#2C1810",
+            "#8B5A3C",
+            "#F5E6D3"
+          ],
+          "logo": {
+            "presente": false,
+            "activo_id": null,
+            "base": "clara"
+          },
+          "fondo": {
+            "presente": false,
+            "activo_id": null,
+            "pos_x": 50,
+            "pos_y": 50,
+            "limpio": true
+          },
+          "dedicatoria": "Gracias por elegirnos — un detalle para ti."
+        },
+        "ajustes": [],
+        "contraste": {
+          "color_base": "#2C1810",
+          "tinta": "#FFFFFF",
+          "ratio": 16.86,
+          "cumple_wcag_aa": true
+        }
+      }
+    },
+    {
+      "paso": "guardar_borrador",
+      "resultado": {
+        "ok": true,
+        "borrador": {
+          "version": 1,
+          "nombre_visible": "Monetta",
+          "plantilla": "sello",
+          "tipografia": "elegante",
+          "paleta": [
+            "#2C1810",
+            "#8B5A3C",
+            "#F5E6D3"
+          ],
+          "logo": {
+            "presente": false,
+            "activo_id": null,
+            "base": "clara"
+          },
+          "fondo": {
+            "presente": false,
+            "activo_id": null,
+            "pos_x": 50,
+            "pos_y": 50,
+            "limpio": true
+          },
+          "dedicatoria": "Gracias por elegirnos — un detalle para ti."
+        },
+        "marca_version": 0,
+        "nota": "Marca guardada y lotes existentes no se modificaron."
+      }
+    }
+  ],
+  "diseno_propuesto_grok": {
+    "nombre_visible": "Monetta",
+    "plantilla": "sello",
+    "tipografia": "elegante",
+    "paleta": [
+      "#2C1810",
+      "#8B5A3C",
+      "#F5E6D3"
+    ],
+    "logo": {
+      "presente": false,
+      "activo_id": null,
+      "base": "clara"
+    },
+    "fondo": {
+      "presente": false,
+      "activo_id": null,
+      "pos_x": 50,
+      "pos_y": 50,
+      "limpio": true
+    },
+    "dedicatoria": "Gracias por elegirnos — un detalle para ti."
+  },
+  "brief": "Tarjeta de regalo cálida para cafetería Monetta staging: tonos chocolate y crema, elegante, sin elementos navideños, dedicatoria corta.",
+  "exito": true
+}

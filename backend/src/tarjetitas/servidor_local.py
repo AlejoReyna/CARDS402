@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import diseno as dismod
 from . import dominio as d
 from . import servicio as s
 from .config import Config
@@ -52,6 +53,8 @@ class RepoMemoria:
     def __init__(self):
         self._lock = threading.RLock()
         self._tiendas: dict[str, dict] = {}
+        self._comercios: dict[str, dict] = {}
+        self._solicitudes_op: dict[str, dict[str, dict]] = {}
         self._topes: dict[str, int] = {}
         self._idem: dict[str, dict] = {}
         self._lotes: dict[str, dict] = {}
@@ -59,12 +62,136 @@ class RepoMemoria:
         self._webhooks_pend: dict[str, dict[str, dict]] = {}
         self._cobros: dict[str, dict] = {}
         self._servicios: dict[str, dict] = {}
+        # Binarios de activos: NO se exportan en SesionDemo.exportar_estado
+        # (en la demo pública las imágenes viven solo en el navegador).
+        self._activos: dict[str, dict] = {}
+        self._mcp_borradores: dict[str, dict] = {}
+        self._mcp_borradores_meta: dict[str, str] = {}
         self._num_ref = 100
 
-    def tienda(self, tienda: str) -> dict | None:
+    def tienda(self, tienda: str, *, consistente: bool = False) -> dict | None:
         with self._lock:
             t = self._tiendas.get(tienda)
             return copy.deepcopy(t) if t else None
+
+    def comercio(self, tienda: str, *, consistente: bool = False) -> dict | None:
+        nombre = str(tienda or "").strip().lower()
+        if not nombre:
+            return None
+        with self._lock:
+            c = self._comercios.get(nombre)
+            return copy.deepcopy(c) if c else None
+
+    def guardar_comercio(self, registro: dict) -> dict:
+        nombre_tienda = str(registro["tienda"]).strip().lower()
+        ahora = ahora_iso()
+        operadores = list(dict.fromkeys(
+            str(op).strip() for op in (registro.get("operadores") or []) if str(op).strip()
+        ))
+        topes_in = registro.get("topes") or {}
+        topes = {
+            k: int(topes_in[k])
+            for k in ("tarjeta", "lote", "acumulado")
+            if topes_in.get(k) is not None
+        }
+        with self._lock:
+            prev = self._comercios.get(nombre_tienda, {})
+            item = {
+                "tienda": nombre_tienda,
+                "client_id": str(registro.get("client_id") or "").strip(),
+                "nombre": str(registro.get("nombre") or nombre_tienda).strip(),
+                "estado": str(registro.get("estado") or "activo").strip().lower(),
+                "operadores": operadores,
+                "topes": topes,
+                "cobro_habilitado": bool(registro.get("cobro_habilitado", False)),
+                "emision_habilitada": bool(registro.get("emision_habilitada", False)),
+                "creado": str(registro.get("creado") or prev.get("creado") or ahora),
+                "actualizado": ahora,
+            }
+            if registro.get("mcp_token_hash"):
+                item["mcp_token_hash"] = str(registro["mcp_token_hash"])
+            self._comercios[nombre_tienda] = copy.deepcopy(item)
+            return copy.deepcopy(item)
+
+    def listar_comercios(self, limite: int = 200) -> list[dict]:
+        with self._lock:
+            lista = [copy.deepcopy(v) for v in self._comercios.values()]
+            lista.sort(key=lambda x: str(x.get("tienda") or ""))
+            return lista[:limite]
+
+    def registrar_solicitud_operador(
+        self,
+        tienda: str,
+        sub: str,
+        client_id: str = "",
+        *,
+        ahora_ts: int | None = None,
+    ) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        ahora = ahora_iso()
+        ahora_num = int(time.time()) if ahora_ts is None else int(ahora_ts)
+        ttl_val = ahora_num + 7 * 86400
+        with self._lock:
+            por_tienda = self._solicitudes_op.setdefault(nombre_tienda, {})
+            prev = por_tienda.get(op_sub) or {}
+            reg = {
+                "tienda": nombre_tienda,
+                "sub": op_sub,
+                "client_id": str(client_id or "").strip(),
+                "codigo_solicitud": prev.get("codigo_solicitud") or f"OP-{secrets.token_hex(3).upper()}",
+                "creado": prev.get("creado") or ahora,
+                "ultimo_intento": ahora,
+                "intentos": int(prev.get("intentos") or 0) + 1,
+                "ttl": ttl_val,
+            }
+            por_tienda[op_sub] = reg
+            return copy.deepcopy(reg)
+
+    def solicitudes_operador(self, tienda: str, *, ahora_ts: int | None = None) -> list[dict]:
+        nombre_tienda = str(tienda or "").strip().lower()
+        ahora_num = int(time.time()) if ahora_ts is None else int(ahora_ts)
+        with self._lock:
+            por_tienda = self._solicitudes_op.get(nombre_tienda, {})
+            salida = []
+            for it in por_tienda.values():
+                ttl_val = int(it.get("ttl") or 0)
+                if ttl_val and ttl_val < ahora_num:
+                    continue
+                salida.append(copy.deepcopy(it))
+            salida.sort(key=lambda x: str(x.get("ultimo_intento") or ""), reverse=True)
+            return salida
+
+    def eliminar_solicitud_operador(self, tienda: str, sub: str) -> None:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        with self._lock:
+            por_tienda = self._solicitudes_op.get(nombre_tienda)
+            if por_tienda:
+                por_tienda.pop(op_sub, None)
+
+    def agregar_operador_comercio(self, tienda: str, sub: str) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        with self._lock:
+            actual = self._comercios.get(nombre_tienda)
+            if not actual:
+                raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.")
+            actual["operadores"] = list(dict.fromkeys([*(actual.get("operadores") or []), op_sub]))
+            actual["actualizado"] = ahora_iso()
+            self.eliminar_solicitud_operador(nombre_tienda, op_sub)
+            return copy.deepcopy(actual)
+
+    def quitar_operador_comercio(self, tienda: str, sub: str) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        with self._lock:
+            actual = self._comercios.get(nombre_tienda)
+            if not actual:
+                raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.")
+            actual["operadores"] = [str(o) for o in (actual.get("operadores") or []) if str(o) != op_sub]
+            actual["actualizado"] = ahora_iso()
+            return copy.deepcopy(actual)
 
     def guardar_instalacion(self, tienda: str, client_id: str, info: dict) -> None:
         with self._lock:
@@ -89,13 +216,56 @@ class RepoMemoria:
             if tienda in self._tiendas:
                 self._tiendas[tienda]["instalacion_activa"] = False
 
-    def guardar_marca(self, tienda: str, logo_url: str, color: str, nombre: str | None = None) -> None:
+    def guardar_marca(self, tienda: str, logo_url: str, color: str, nombre: str | None = None,
+                      diseno: dict | None = None, marca_version: int | None = None) -> None:
         with self._lock:
             t = self._tiendas.setdefault(tienda, {"tienda": tienda})
             t["logo_url"] = logo_url
             t["color"] = color
             if nombre:
                 t["nombre"] = nombre
+            if diseno is not None:
+                t["diseno"] = copy.deepcopy(diseno)
+                t["marca_version"] = int(marca_version or 1)
+
+    def guardar_activo(self, activo_id: str, tienda: str, tipo: str, contenido: bytes,
+                       content_type: str, ancho: int, alto: int, marca_version: int = 1) -> None:
+        if len(contenido) > 250 * 1024:
+            raise ValueError("El activo supera 250 KiB")
+        with self._lock:
+            self._activos[activo_id] = {
+                "activo_id": activo_id, "tienda": tienda, "tipo": tipo,
+                "content_type": content_type, "binario": bytes(contenido),
+                "ancho": int(ancho), "alto": int(alto), "bytes": len(contenido),
+                "marca_version": int(marca_version), "creado": ahora_iso(),
+            }
+
+    def activo(self, activo_id: str) -> dict | None:
+        with self._lock:
+            a = self._activos.get(activo_id)
+            return copy.deepcopy(a) if a else None
+
+    def mcp_borrador(self, tienda: str) -> dict | None:
+        with self._lock:
+            b = self._mcp_borradores.get(tienda)
+            return copy.deepcopy(b) if b else None
+
+    def guardar_mcp_borrador(self, tienda: str, diseno: dict) -> None:
+        with self._lock:
+            self._mcp_borradores[tienda] = copy.deepcopy(diseno)
+            self._mcp_borradores_meta[tienda] = ahora_iso()
+
+    def meta_mcp_borrador(self, tienda: str) -> dict | None:
+        with self._lock:
+            b = self._mcp_borradores.get(tienda)
+            if not b:
+                return None
+            return {"diseno": copy.deepcopy(b), "actualizado": self._mcp_borradores_meta.get(tienda)}
+
+    def eliminar_mcp_borrador(self, tienda: str) -> None:
+        with self._lock:
+            self._mcp_borradores.pop(tienda, None)
+            self._mcp_borradores_meta.pop(tienda, None)
 
     def marcar_pey_conectada(self, tienda: str) -> None:
         with self._lock:
@@ -123,6 +293,42 @@ class RepoMemoria:
             actual = int(self._topes.get(tienda, 0))
             self._topes[tienda] = max(0, actual - int(monto_centavos))
 
+    def liberar_tope_lote_idempotente(
+        self,
+        lote_id: str,
+        tienda: str,
+        monto_centavos: int,
+        *,
+        nuevo_estado: str | None = None,
+        desde: tuple[str, ...] | None = None,
+        alerta: str | None = None,
+    ) -> bool:
+        with self._lock:
+            l = self._lotes.get(lote_id)
+            if not l or l.get("cupo_liberado"):
+                return False
+            if desde and l.get("estado") not in desde:
+                return False
+            l["cupo_liberado"] = True
+            if nuevo_estado:
+                l["estado"] = nuevo_estado
+            if alerta is not None:
+                l["alerta"] = alerta[:300]
+            l["actualizado"] = ahora_iso()
+            self.liberar_tope_acumulado(tienda, monto_centavos)
+            return True
+
+    def adquirir_lock_token_shopify(self, tienda: str, worker_id: str, ahora_ts: int, lease_seg: int = 30) -> bool:
+        return True
+
+    def liberar_lock_token_shopify(self, tienda: str, worker_id: str) -> None:
+        return None
+
+    def obtener_idempotencia(self, tienda: str, key: str) -> dict | None:
+        with self._lock:
+            pk = f"{tienda}#{key}"
+            return copy.deepcopy(self._idem[pk]) if pk in self._idem else None
+
     def reservar_idempotencia(self, tienda: str, key: str, intent_hash: str, lote_id: str) -> dict | None:
         with self._lock:
             pk = f"{tienda}#{key}"
@@ -148,7 +354,7 @@ class RepoMemoria:
             self._lotes[lid] = copy.deepcopy(lote)
             self._tarjetas[lid] = {t["indice"]: copy.deepcopy(t) for t in tarjetas}
 
-    def lote(self, lote_id: str) -> tuple[dict | None, list[dict]]:
+    def lote(self, lote_id: str, *, consistente: bool = False) -> tuple[dict | None, list[dict]]:
         with self._lock:
             meta = self._lotes.get(lote_id)
             if not meta:
@@ -169,6 +375,17 @@ class RepoMemoria:
                 if qr:
                     self._lotes[lote_id]["qr"] = qr
 
+    def vincular_proveedor_cobro_atomico(self, lote_id: str, metodo: str, proveedor_id: str) -> bool:
+        with self._lock:
+            l = self._lotes.get(lote_id)
+            if not l or l.get("estado") not in (d.PENDIENTE_PAGO, d.COBRO_INCIERTO):
+                return False
+            actual = l.get("proveedor_id") or ""
+            if actual and actual != proveedor_id:
+                return False
+            l.update(metodo=metodo, proveedor_id=proveedor_id, actualizado=ahora_iso())
+            return True
+
     def marcar_cobro_incierto(self, lote_id: str, motivo: str) -> None:
         with self._lock:
             l = self._lotes.get(lote_id)
@@ -183,6 +400,28 @@ class RepoMemoria:
                 l["alerta"] = alerta[:300]
                 if nuevo_estado:
                     l["estado"] = nuevo_estado
+
+    def marcar_alerta_lote_condicional(
+        self,
+        lote_id: str,
+        alerta: str,
+        nuevo_estado: str,
+        *,
+        desde: tuple[str, ...],
+        proveedor_esperado: str | None = None,
+    ) -> bool:
+        with self._lock:
+            l = self._lotes.get(lote_id)
+            if not l or l.get("estado") not in desde:
+                return False
+            if proveedor_esperado is not None:
+                actual = l.get("proveedor_id") or ""
+                if actual != proveedor_esperado:
+                    return False
+            l["estado"] = nuevo_estado
+            l["alerta"] = alerta[:300]
+            l["actualizado"] = ahora_iso()
+            return True
 
     def cambiar_estado(self, lote_id: str, nuevo: str, desde: tuple[str, ...]) -> bool:
         with self._lock:
@@ -236,7 +475,10 @@ class RepoMemoria:
             return sum(1 for c in self._cobros.values() if c.get("lote_id") == lote_id)
 
     def marcar_monto_incorrecto(self, lote_id: str, transaction_id: str, monto: int) -> None:
-        self.marcar_alerta_lote(lote_id, f"pago {transaction_id} por {monto} centavos no coincide")
+        self.marcar_alerta_lote(
+            lote_id,
+            f"Pago recibido por {d.formato_mxn(monto)} MXN no coincide con el importe autorizado.",
+        )
 
     def adquirir_lease_emision(self, lote_id: str, worker_id: str, ahora_ts: int, lease_seg: int) -> bool:
         with self._lock:
@@ -286,15 +528,30 @@ class RepoMemoria:
                 return True
             return False
 
-    def actualizar_tarjeta(self, lote_id: str, indice: int, **campos) -> None:
+    def actualizar_tarjeta(self, lote_id: str, indice: int, *, worker_id: str | None = None, **campos) -> bool:
         with self._lock:
             t = self._tarjetas.get(lote_id, {}).get(indice)
-            if t:
-                t.update(campos)
-                t["actualizado"] = ahora_iso()
+            if not t:
+                return False
+            if worker_id is not None and (t.get("lock_id") != worker_id or t.get("estado") != d.T_EMITIENDO):
+                return False
+            t.update(campos)
+            t["actualizado"] = ahora_iso()
+            return True
 
     def revocar_enlace_tarjeta(self, lote_id: str, indice: int) -> None:
         self.actualizar_tarjeta(lote_id, indice, enlace_revocado=True, enlace_revocado_en=ahora_iso())
+
+    def marcar_tarjeta_conflicto_gid(self, lote_id: str, indice: int, motivo: str) -> None:
+        self.actualizar_tarjeta(
+            lote_id,
+            indice,
+            estado=d.T_REVISION_MANUAL,
+            enlace_revocado=True,
+            enlace_revocado_en=ahora_iso(),
+            error=motivo[:250],
+            lock_expira=0,
+        )
 
     def marcar_tarjeta_revelada(self, lote_id: str, indice: int) -> None:
         with self._lock:
@@ -329,7 +586,7 @@ class SecretosMemoria:
     def tienda(self, tienda: str) -> dict | None:
         return None
 
-    def token_shopify(self, tienda: str) -> dict | None:
+    def token_shopify(self, tienda: str, *, forzar_lectura: bool = False) -> dict | None:
         return self._shopify_tokens.get(tienda)
 
     def guardar_token_shopify(
@@ -351,7 +608,11 @@ class SecretosMemoria:
             datos["refresh_token_expires_at"] = int(refresh_token_expires_at)
         self._shopify_tokens[tienda] = datos
 
-    def invalidar_token_shopify(self, tienda: str) -> None:
+    def invalidar_token_shopify(self, tienda: str, *, solo_si_token: str | None = None) -> None:
+        if solo_si_token:
+            actual = self._shopify_tokens.get(tienda) or {}
+            if actual.get("access_token") and actual.get("access_token") != solo_si_token:
+                return
         self._shopify_tokens[tienda] = None
 
 
@@ -448,6 +709,16 @@ class SesionDemo:
                 "moneda": "MXN",
                 "scopes": ["write_gift_cards"],
             },
+        )
+        # Marca ficticia inicial de la demo pública (Café Nube, paleta Ciruela).
+        self.repo.guardar_marca(
+            DEMO_TIENDA, "", dismod.PALETAS["ciruela"][0], DEMO_NOMBRE_TIENDA,
+            diseno=dismod.normalizar_diseno({
+                "nombre_visible": DEMO_NOMBRE_TIENDA,
+                "plantilla": "orbita", "tipografia": "elegante",
+                "paleta": list(dismod.PALETAS["ciruela"]),
+            }),
+            marca_version=1,
         )
         self.secretos.guardar_token_shopify(DEMO_TIENDA, DEMO_CLIENT_ID, "shpat_demo_sin_valor")
 
@@ -547,6 +818,13 @@ class SesionDemo:
         )
 
     def exportar_estado(self) -> dict:
+        # Limitar historial persistido en DynamoDB (máx. 15 lotes y 30 eventos/lote) para mantenerse muy debajo de 400 KB
+        lotes_ordenados = sorted(
+            self.repo._lotes.values(),
+            key=lambda l: l.get("creado", ""),
+            reverse=True,
+        )[:15]
+        lids_activos = {l["lote_id"] for l in lotes_ordenados}
         return {
             "sid": self.sid,
             "whsec": self.whsec,
@@ -554,22 +832,29 @@ class SesionDemo:
             "repo": {
                 "tiendas": self.repo._tiendas,
                 "topes": self.repo._topes,
-                "idem": self.repo._idem,
-                "lotes": self.repo._lotes,
-                "tarjetas": {lid: {str(idx): t for idx, t in mapa.items()} for lid, mapa in self.repo._tarjetas.items()},
-                "webhooks_pend": self.repo._webhooks_pend,
-                "cobros": self.repo._cobros,
+                "idem": {k: v for k, v in self.repo._idem.items() if v.get("lote_id") in lids_activos},
+                "lotes": {lid: self.repo._lotes[lid] for lid in lids_activos},
+                "tarjetas": {
+                    lid: {str(idx): t for idx, t in mapa.items()}
+                    for lid, mapa in self.repo._tarjetas.items()
+                    if lid in lids_activos
+                },
+                "webhooks_pend": {lid: v for lid, v in self.repo._webhooks_pend.items() if lid in lids_activos},
+                "cobros": {k: v for k, v in self.repo._cobros.items() if v.get("lote_id") in lids_activos},
                 "num_ref": self.repo._num_ref,
             },
             "pey_contador": self.pey.contador,
-            "shopify_tarjetas": self.shopify.tarjetas,
+            "shopify_tarjetas": {k: v for k, v in self.shopify.tarjetas.items() if v.get("lote_id") in lids_activos},
             "shopify_fallar": self.shopify.fallar_siguiente_indice_1,
-            "eventos_por_lote": self.eventos_por_lote,
-            "duplicados_por_lote": self.duplicados_por_lote,
+            "eventos_por_lote": {
+                lid: evs[-30:] for lid, evs in self.eventos_por_lote.items() if lid in lids_activos
+            },
+            "duplicados_por_lote": {k: v for k, v in self.duplicados_por_lote.items() if k in lids_activos},
             "ev_seq": self._ev_seq,
             "ultimos_webhooks": {
                 lid: [base64.b64encode(raw).decode("ascii"), hdrs]
                 for lid, (raw, hdrs) in self.ultimos_webhooks.items()
+                if lid in lids_activos
             },
         }
 
@@ -671,7 +956,13 @@ def crear_app_wsgi_o_handler(
         if guardar_sesion is not None:
             guardar_sesion(sesion)
 
-    def despachar(metodo: str, raw_target: str, headers: dict[str, str], cuerpo: bytes) -> tuple[int, dict[str, str], bytes]:
+    def despachar(
+        metodo: str,
+        raw_target: str,
+        headers: dict[str, str],
+        cuerpo: bytes,
+        cliente_ip: str | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
         parsed = urlparse(raw_target)
         ruta = parsed.path
         qs = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
@@ -681,6 +972,13 @@ def crear_app_wsgi_o_handler(
 
         if modo == "staging":
             assert staging_ctx is not None
+            from .mcp_disenador.puente import despachar_puente_staging
+
+            respuesta_puente = despachar_puente_staging(
+                staging_ctx, metodo, ruta, cuerpo, headers, cliente_ip, qs=qs,
+            )
+            if respuesta_puente is not None:
+                return respuesta_puente
             rutas_permitidas = (
                 ruta == "/api/salud"
                 or ruta.startswith("/app/")
@@ -763,16 +1061,55 @@ def crear_app_wsgi_o_handler(
                 _persistir_demo(sesion)
             return resp["statusCode"], {**resp.get("headers", {}), **extra_hdrs}, resp.get("body", "").encode("utf-8")
 
+        # Activos de marca en demo (normalmente no existen: las imágenes son locales al navegador)
+        if metodo == "GET" and ruta.startswith("/demo/activos/"):
+            ev = {
+                "rawPath": ruta,
+                "headers": {**h_low, "x-forwarded-proto": proto, "host": host},
+                "pathParameters": {},
+                "requestContext": {"http": {"method": metodo}, "domainName": host},
+                "body": "", "isBase64Encoded": False,
+            }
+            with _CTX_LOCK:
+                h_comun.fijar_contexto(sesion.ctx)
+                try:
+                    resp = h_tarjeta.handler(ev)
+                finally:
+                    h_comun.fijar_contexto(None)
+            cuerpo_act = resp.get("body", "")
+            if resp.get("isBase64Encoded"):
+                cuerpo_act = base64.b64decode(cuerpo_act)
+            elif isinstance(cuerpo_act, str):
+                cuerpo_act = cuerpo_act.encode("utf-8")
+            return resp["statusCode"], {**resp.get("headers", {}), **extra_hdrs}, cuerpo_act
+
         # API del panel dentro de /demo/api/* (enruta al handler real app.py)
         if ruta.startswith("/demo/api/"):
             subruta = "/api/" + ruta[len("/demo/api/"):]
             cuerpo_str = cuerpo.decode("utf-8", errors="replace")
-            # En la demo pública no permitimos cargar imágenes externas arbitrarias por logo_url
-            if metodo == "POST" and subruta == "/api/marca":
+            # En la demo las imágenes NUNCA viajan al servidor ni a DynamoDB:
+            # viven solo en el navegador (localStorage acotado de la demo).
+            if metodo == "POST" and subruta == "/api/marca/activo":
+                return 403, {"Content-Type": "application/json; charset=utf-8", **extra_hdrs}, (
+                    b'{"error":"En la demo las imagenes viven solo en tu navegador."}'
+                )
+            if metodo == "POST" and subruta in ("/api/marca", "/api/lotes", "/api/vista-previa"):
                 try:
                     m_json = json.loads(cuerpo_str or "{}")
+
+                    def _sin_data_urls(v):
+                        if isinstance(v, str) and v.startswith("data:image/"):
+                            return ""
+                        if isinstance(v, dict):
+                            return {k: _sin_data_urls(x) for k, x in v.items()}
+                        if isinstance(v, list):
+                            return [_sin_data_urls(x) for x in v]
+                        return v
+
                     if isinstance(m_json, dict):
-                        m_json["logo_url"] = ""
+                        m_json = _sin_data_urls(m_json)
+                        if subruta == "/api/marca":
+                            m_json["logo_url"] = ""
                         cuerpo_str = json.dumps(m_json)
                 except json.JSONDecodeError:
                     pass
@@ -1055,7 +1392,7 @@ def crear_servidor(modo: str = "demo", host: str = "127.0.0.1", port: int = 8765
             largo = int(self.headers.get("Content-Length") or 0)
             cuerpo = self.rfile.read(largo) if largo > 0 else b""
             hdrs = {k: v for k, v in self.headers.items()}
-            status, out_hdrs, body = despachar(metodo, self.path, hdrs, cuerpo)
+            status, out_hdrs, body = despachar(metodo, self.path, hdrs, cuerpo, self.client_address[0])
             self.send_response(status)
             for k, v in out_hdrs.items():
                 self.send_header(k, v)

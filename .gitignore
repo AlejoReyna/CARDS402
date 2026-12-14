@@ -3,11 +3,14 @@ __pycache__/
 .venv/
 venv/
 cdk.out/
+backend/build/
 .pytest_cache/
 node_modules/
 .env
 .shopify/
 .monetta-staging/
 .tarjetitas-local/
+config/comercios/*.marca.json
+!config/comercios/*.example
 shopify-app/shopify.app.monetta-staging.toml
 

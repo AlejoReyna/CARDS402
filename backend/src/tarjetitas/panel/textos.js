@@ -2,6 +2,7 @@
    Tarjetitas · Textos editables de interfaz (separados de la lógica)
    ========================================================================== */
 window.TARJETITAS_TEXTOS = {
+  producto: "CARDS402",
   marca: "Tarjetitas",
   subtitulo: "Emite tarjetas de regalo de Shopify en lote con un solo pago CoDi.",
   bannerDemo: "Simulación · Sin cobros ni saldo real",
