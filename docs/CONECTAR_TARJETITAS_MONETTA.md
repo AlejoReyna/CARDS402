@@ -1,0 +1,21 @@
+# Tarjetitas en Monetta
+
+Tarjetitas se abre en **Shopify Admin → Aplicaciones**. El equipo de Monetta prepara el lote y sus destinatarios en ese panel. En producción, cada destinatario recibe un enlace a su tarjeta con la marca de Monetta y canjea el código nativo en el checkout de la tienda que emitió la tarjeta. El tema y el checkout de Monetta pueden conservar su configuración actual. [Canje de tarjetas de regalo en Shopify](https://help.shopify.com/en/manual/products/gift-card-products/redeem-gift-card)
+
+## 1. Probar en Monetta staging
+
+1. En el Dev Dashboard de Shopify, usa una app dedicada a Tarjetitas en `monetta-staging.myshopify.com`. Verifica el ID de cliente y la organización. Instala la app en esa tienda desde **Installs**. Si Shopify ofrece un enlace de distribución personalizada, genéralo en el Dev Dashboard para el dominio exacto. [Crear e instalar apps en el Dev Dashboard](https://shopify.dev/docs/apps/build/dev-dashboard/create-apps-using-dev-dashboard)
+2. En la raíz del proyecto, ejecuta `make monetta-plan` y `make monetta-test`. El primero lista requisitos y bloqueos locales. El segundo ensaya la integración con datos ficticios.
+3. Cuando Alexis autorice expresamente la conexión, el agente sigue la [guía operativa de staging](../CONECTAR_MONETTA.md). El conector verifica por GraphQL que la app dedicada esté instalada en la tienda exacta antes de aplicar la configuración. Completa el login, MFA o consentimiento de Shopify si aparece.
+4. Abre **Shopify Admin → Aplicaciones → Tarjetitas** en la tienda de staging. En **Regalar**, carga tres destinatarios ficticios, introduce un total de **$100 MXN** y genera la vista previa. Confirma el reparto **$33.34 / $33.33 / $33.33** y la tarifa de **$45 MXN**. El agente reanuda el conector en los siguientes 10 minutos para verificar la sesión.
+5. Da por aceptada la prueba cuando el conector devuelva `integracion_lista_para_ensayo` con el dominio de staging, moneda `MXN` y permiso efectivo `write_gift_cards`. El servidor permite la vista previa y mantiene deshabilitados los cobros, la emisión y las operaciones comerciales. Para demostrar personalización y entrega sin saldo real, usa `make demo` en `http://127.0.0.1:8765/demo`.
+
+## 2. Preparar la instalación en la tienda pública
+
+Esta fase requiere autorización de producción y una app independiente. El conector de staging opera exclusivamente sobre `monetta-staging.myshopify.com`.
+
+1. **Identifica la tienda.** Confirma con el dueño el dominio canónico `myshopify.com` de la tienda que atiende `monetta.mx`, su moneda y quién podrá operar Tarjetitas.
+2. **Prepara el backend de producción.** Usa un endpoint HTTPS permanente y configura el stack productivo para ese dominio y los operadores autorizados. Mantén cobro, emisión y piloto apagados durante la instalación inicial. Guarda el secreto de la app productiva en el gestor de secretos del entorno. Usa la URL del panel embebido y la configuración de la app productiva según la [guía de despliegue](DESPLIEGUE.md).
+3. **Instala desde Shopify.** Si la app está en la organización de Monetta, usa **Installs** en el Dev Dashboard. Para una app de una organización Partner, configura la distribución personalizada para la tienda exacta y entrega el enlace oficial de instalación al dueño o a un operador con permisos. Tras autorizarlo, busca Tarjetitas en **Shopify Admin → Aplicaciones**. [Distribución e instalación personalizada](https://shopify.dev/docs/apps/launch/distribution/select-distribution-method)
+4. **Verifica el panel.** Comprueba el dominio, la moneda `MXN`, el permiso efectivo `write_gift_cards`, el acceso de los operadores y la vista previa de un reparto. Comprueba la marca que verá el destinatario en la demo antes de emitir saldo.
+5. **Autoriza el piloto por separado.** Acuerda el monto, los destinatarios de prueba y la vigencia del piloto. El ensayo comprueba un cobro CoDi en pey, la tarjeta nativa en Shopify y el canje en el checkout. La [guía de despliegue](DESPLIEGUE.md#2-piloto-productivo-acotado-solo-tras-autorización-escrita) documenta topes, apagado, conciliación y limpieza. CoDi en este flujo paga el lote de Tarjetitas desde el panel. Ofrecer CoDi como método general del checkout de Monetta es una integración distinta.

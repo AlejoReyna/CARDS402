@@ -71,6 +71,7 @@ class TarjetitasStack(Stack):
             point_in_time_recovery_specification=ddb.PointInTimeRecoverySpecification(
                 point_in_time_recovery_enabled=True
             ),
+            time_to_live_attribute="ttl",
             removal_policy=politica_retencion,
         )
         tabla.add_global_secondary_index(
@@ -192,6 +193,7 @@ class TarjetitasStack(Stack):
             ("POST", "/webhooks/pey/{cuenta}", webhook),
             ("GET", "/t/{token}", pagina),
             ("POST", "/t/{token}/revelar", pagina),
+            ("GET", "/activos/{activo_id}", pagina),
         ]
         if demo_habilitado == "1":
             rutas.extend([

@@ -8,6 +8,7 @@ las 11 capturas requeridas en docs/capturas-redesign/.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -16,7 +17,11 @@ from playwright.sync_api import sync_playwright
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_SRC = REPO_ROOT / "backend" / "src"
-CAPTURAS_DIR = REPO_ROOT / "docs" / "capturas-redesign"
+# Permite generar capturas en una carpeta separada sin sobrescribir las previas:
+#   TARJETITAS_CAPTURAS_DIR=docs/capturas-marca python scripts/verify_browser.py
+CAPTURAS_DIR = Path(os.environ.get("TARJETITAS_CAPTURAS_DIR", REPO_ROOT / "docs" / "capturas-redesign"))
+if not CAPTURAS_DIR.is_absolute():
+    CAPTURAS_DIR = REPO_ROOT / CAPTURAS_DIR
 CHROME_BIN = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 if str(BACKEND_SRC) not in sys.path:
@@ -74,7 +79,7 @@ def main() -> int:
                     if full:
                         p_obj.evaluate("window.scrollTo(0, 0)")
                     p_obj.screenshot(path=str(ruta), full_page=full)
-                capturas.append(str(ruta.relative_to(REPO_ROOT)))
+                capturas.append(str(ruta.relative_to(REPO_ROOT) if ruta.is_relative_to(REPO_ROOT) else ruta))
 
             # ---------------- 1) ESCRITORIO 1440x900: INICIO ADMIN SHOPIFY ----------------
             ctx_1440, p1440 = preparar_pagina({"width": 1440, "height": 900})
@@ -180,14 +185,15 @@ def main() -> int:
             page.locator("#detalle").scroll_into_view_if_needed()
             capturar(page, "09_tarjeta_movil.png", full=False)
 
-            # Captura 10: Personalización de marca con vista previa en vivo + guardado
+            # Captura 10: Editor de marca/diseño con vista previa en vivo + guardado
             page.fill("#marca-nombre", "Café Nube MX")
-            page.locator("[data-swatch='#1F6F50']").click()
-            assert page.locator("#marca-preview-nombre").inner_text() == "Café Nube MX"
+            page.locator("#diseno-plantillas button").nth(1).click()  # Jardín
+            page.locator("#diseno-paletas button").nth(1).click()  # Bosque
             assert page.locator("#topbar-store-name").inner_text() == "Café Nube MX"
+            assert "Café Nube MX" in (page.get_attribute("#diseno-canvas", "aria-label") or "")
             page.click("#btn-marca")
             page.wait_for_function("document.querySelector('#aviso').textContent.includes('Marca guardada')")
-            page.locator("[aria-labelledby='h-marca']").scroll_into_view_if_needed()
+            page.locator("#editor-tarjeta").scroll_into_view_if_needed()
             capturar(page, "10_personalizacion.png", full=False)
 
             # Probar revocación de enlace en tarjeta #3

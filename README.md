@@ -25,6 +25,8 @@ Una tienda mexicana quiere premiar a tres clientes frecuentes:
 4. **Reacción automática y tarjetas nativas:** al llegar el webhook firmado (`codi.pn.payment_received`), Tarjetitas valida la firma sobre los bytes originales, cuenta, referencia y monto exacto en centavos, registra el cobro en una transacción atómica de DynamoDB y crea las tres tarjetas nativas con `giftCardCreate` (sin marcar pedidos pagados a mano).
 5. **Entrega asistida por WhatsApp y experiencia móvil:** el comercio obtiene un mensaje personal listo para abrir en WhatsApp o copiar (sin exponer el código completo en la URL). El destinatario abre su enlace individual revocable `/t/{token}`, ve el código enmascarado (`••••`), pulsa **«Revelar código»** y lo usa en el checkout oficial de la tienda.
 
+6. **Marca reconocible por lote:** desde «Diseñar tarjeta» cada comercio ajusta nombre visible, logo, paleta, tipografía, diseño y dedicatoria. El lote guarda una copia inmutable de su diseño; cambiar la marca después no altera lotes anteriores. Detalle y límites en [docs/DISENO_MARCA.md](docs/DISENO_MARCA.md).
+
 ## Confiabilidad financiera y seguridad
 
 - **Entornos y topes separados:** `simulacion`, `staging` y `produccion` tienen stacks, tablas, secretos y permisos aislados. Por defecto ningún entorno mueve dinero ni emite valor real (`OPERACION_REAL_HABILITADA=0`, sin modo de 1 centavo que emita valor completo). El piloto productivo exige habilitación explícita, tienda y operador autorizados, moneda `MXN` y permiso `write_gift_cards` comprobados antes de cobrar, vigencia, topes atómicos por tarjeta/lote/acumulado y apagado de emergencia (`APAGADO_EMERGENCIA=1`).
