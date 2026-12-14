@@ -86,3 +86,32 @@ def leer_token_pagina(llave: bytes, token: str) -> tuple[str, int] | None:
     if not hmac.compare_digest(token_pagina(llave, lote_id, indice), token):
         return None
     return lote_id, indice
+
+
+def firmar_cotizacion(llave: bytes, hash_cotizacion: str, expira_ts: int) -> str:
+    """Firma una cotización revisada (sin PII en el token) usando propósito separado `cotizacion`."""
+    firma = _base32(_hmac(llave, "cotizacion", f"{expira_ts}:{hash_cotizacion}"), 24)
+    return f"{int(expira_ts)}.{firma}"
+
+
+def verificar_cotizacion(
+    llave: bytes,
+    token: str,
+    hash_cotizacion: str,
+    *,
+    ahora: int | None = None,
+) -> tuple[bool, str]:
+    """Valida firma y vigencia de una cotización. Devuelve (ok, motivo)."""
+    if not token or not isinstance(token, str):
+        return False, "falta_cotizacion"
+    partes = token.strip().split(".")
+    if len(partes) != 2 or not partes[0].isdigit():
+        return False, "cotizacion_invalida"
+    expira_ts = int(partes[0])
+    esperado = firmar_cotizacion(llave, hash_cotizacion, expira_ts)
+    if not hmac.compare_digest(esperado, token.strip()):
+        return False, "cotizacion_alterada"
+    ahora_ts = int(time.time()) if ahora is None else int(ahora)
+    if expira_ts < ahora_ts:
+        return False, "cotizacion_expirada"
+    return True, "ok"

@@ -2,6 +2,8 @@
 
 El panel embebido lo sirve la Lambda `app` en `/app/<client_id>` junto con sus assets en `/assets/` (`tema.css`, `textos.js`, `panel.js`). Aquí vive únicamente la configuración de Shopify CLI, separada estrictamente por entorno:
 
+Para instalar en cualquier comercio, sigue [../docs/INSTALACION_COMERCIO.md](../docs/INSTALACION_COMERCIO.md).
+
 ## 1. Monetta Staging (`monetta-staging.myshopify.com`)
 
 - Plantilla versionada: `shopify.app.monetta-staging.toml.template`.

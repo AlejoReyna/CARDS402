@@ -1,0 +1,8 @@
+{
+  "nombre_visible": "Monetta",
+  "plantilla": "sello",
+  "tipografia": "elegante",
+  "paleta": ["#1A1A1A", "#C84B31", "#F5F0EB"],
+  "logo_url": "https://ejemplo-cdn.monetta.mx/logo.png",
+  "notas": "Sustituye logo_url por la URL HTTPS real del logo. El primer color de paleta pinta la cabecera del panel. No versiones este archivo con secretos; copia a monetta.produccion.marca.json (gitignore)."
+}

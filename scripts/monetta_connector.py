@@ -38,7 +38,7 @@ if str(BACKEND_SRC) not in sys.path:
 
 TARGET_STORE = "monetta-staging.myshopify.com"
 TARGET_STORE_HANDLE = "monetta-staging"
-FORBIDDEN_STORES = frozenset({"monetta.mx", "monetta.myshopify.com"})
+FORBIDDEN_STORES = frozenset({"monetta.mx", "monetta.myshopify.com", "monetta-2.myshopify.com", "fakcei-n9.myshopify.com"})
 REQUIRED_SCOPES = ("write_gift_cards",)
 EXPECTED_CURRENCY = "MXN"
 SHOPIFY_API_VERSION = "2026-10"
@@ -54,6 +54,7 @@ STATE_DIR = REPO_ROOT / ".monetta-staging"
 STATE_FILE = STATE_DIR / "state.json"
 SECRETS_FILE = STATE_DIR / "secrets.json"
 RUNTIME_FILE = STATE_DIR / "runtime.json"
+MCP_BRIDGE_FILE = STATE_DIR / "mcp-bridge.json"
 
 PROD_NAME_MARKERS = ("prod", "produccion", "producción", "monetta.mx", "live")
 PLACEHOLDER_PREFIXES = ("CLIENT_ID_", "API_URL", "{{")
@@ -879,6 +880,12 @@ class RealStagingBackendAdapter:
         py = str(REPO_ROOT / "backend" / ".venv" / "bin" / "python")
         if not Path(py).exists():
             py = sys.executable
+        from tarjetitas.mcp_disenador.puente import generar_material_puente
+
+        local_backend = f"http://127.0.0.1:{self.port}"
+        puente_mcp = generar_material_puente(backend_url=local_backend, tienda=TARGET_STORE)
+        MCP_BRIDGE_FILE.write_text(json.dumps(puente_mcp, indent=2) + "\n", encoding="utf-8")
+        os.chmod(MCP_BRIDGE_FILE, 0o600)
         env_srv = {
             **os.environ,
             "PYTHONPATH": str(BACKEND_SRC),
@@ -891,6 +898,8 @@ class RealStagingBackendAdapter:
             "TIENDAS_AUTORIZADAS": TARGET_STORE,
             "TARJETITAS_STAGING_SECRETS_FILE": str(SECRETS_FILE),
             "TARJETITAS_STAGING_PROOF_FILE": str(STATE_DIR / "session-proof.json"),
+            "TARJETITAS_MCP_BRIDGE_TOKEN": puente_mcp["token"],
+            "TARJETITAS_MCP_BRIDGE_TIENDA": TARGET_STORE,
         }
         srv_log = open(STATE_DIR / "server.log", "ab")
         srv_proc = subprocess.Popen(
@@ -940,7 +949,8 @@ class RealStagingBackendAdapter:
         rt = {
             "tipo": "local_staging_con_tunel_temporal",
             "backend_url": tunnel_url,
-            "local_url": f"http://127.0.0.1:{self.port}",
+            "local_url": local_backend,
+            "mcp_bridge_file": str(MCP_BRIDGE_FILE),
             "server_pid": srv_proc.pid,
             "tunnel_pid": tun_proc.pid,
             "detener": "make monetta-stop",
@@ -1012,6 +1022,7 @@ def detener_procesos_locales() -> dict[str, Any]:
             pass
         RUNTIME_FILE.unlink(missing_ok=True)
     SECRETS_FILE.unlink(missing_ok=True)
+    MCP_BRIDGE_FILE.unlink(missing_ok=True)
     return {"detenidos": detenidos, "secretos_efimeros_borrados": True}
 
 

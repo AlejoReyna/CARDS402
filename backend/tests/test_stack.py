@@ -12,7 +12,7 @@ def test_stack_separa_entornos_y_bloquea_operacion_real_por_defecto(entorno):
         TarjetitasStack(app, f"Prueba{entorno.capitalize()}",
                         env=cdk.Environment(account="123456789012", region="us-east-2"))
     )
-    t.resource_count_is("AWS::Lambda::Function", 4)
+    t.resource_count_is("AWS::Lambda::Function", 5)
     t.all_resources_properties("AWS::Lambda::Function", {"Runtime": "python3.12"})
     t.resource_count_is("AWS::ApiGatewayV2::Api", 1)
     t.has_resource_properties("AWS::ApiGatewayV2::Api", {"ProtocolType": "HTTP", "Name": f"tarjetitas-{entorno}"})

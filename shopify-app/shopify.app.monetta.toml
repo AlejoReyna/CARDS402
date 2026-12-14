@@ -1,26 +1,21 @@
-# SOLO PRODUCCIÓN (monetta.mx) — Requiere autorización expresa del dueño de Monetta y piloto habilitado.
-# Para staging (monetta-staging.myshopify.com) usa exclusivamente `make monetta-connect` y
-# shopify.app.monetta-staging.toml.template (ver CONECTAR_MONETTA.md).
-# Nunca mezcles client_id ni URLs de staging con producción.
-client_id = "CLIENT_ID_MONETTA_PROD"
-name = "Tarjetitas para Monetta"
-application_url = "https://API_URL_PROD/app/CLIENT_ID_MONETTA_PROD"
+# SOLO PRODUCCIÓN (monetta.mx / fakcei-n9.myshopify.com). No mezclar con staging.
+client_id = "6122a03d94f0e81070617ac6e9f71f4b"
+name = "CARDS402"
+application_url = "https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/app/6122a03d94f0e81070617ac6e9f71f4b"
 embedded = true
 
 [access_scopes]
-# Alcance mínimo verificado: write_gift_cards incluye lectura. Sin write_draft_orders ni read_customers.
 scopes = "write_gift_cards"
 
 [auth]
-redirect_urls = ["https://API_URL_PROD/app/CLIENT_ID_MONETTA_PROD"]
+redirect_urls = ["https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/app/6122a03d94f0e81070617ac6e9f71f4b"]
 
 [webhooks]
 api_version = "2026-10"
 
   [[webhooks.subscriptions]]
   topics = ["app/uninstalled"]
-  uri = "https://API_URL_PROD/webhooks/shopify/uninstalled"
+  uri = "https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/webhooks/shopify/uninstalled"
 
 [build]
 automatically_update_urls_on_dev = false
-include_config_on_deploy = true

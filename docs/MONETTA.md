@@ -29,7 +29,7 @@ La guía operativa única y autocontenida para conectar y verificar el panel emb
 2. **Lista de IPs permitidas (requisito de Shopify desde el 20 de noviembre de 2026):** para apps custom creadas después de esa fecha que se instalen en tiendas fuera de tu organización de Partner/Dev, Shopify exige declarar IPs permitidas de salida. En AWS Lambda detrás de VPC con NAT Gateway (IP elástica fija) o declarando el rango/ASN soportado en el Dev Dashboard; confirmar en el Dev Dashboard antes de depender de la instalación en `monetta.mx`.
 3. **Separación total de entornos:** `staging` y `produccion` tienen stacks CDK, tablas DynamoDB (`tarjetitas-staging` vs `tarjetitas-produccion`), secretos (`tarjetitas/<entorno>/app`), dominios y llaves completamente separados.
 4. **Habilitación explícita y topes en servidor (`produccion`):** por defecto `OPERACION_REAL_HABILITADA=0`, `COBRO_REAL_HABILITADO=0`, `EMISION_REAL_HABILITADA=0` y `PILOTO_HABILITADO=0`. Para un piloto real se requieren explícitamente:
-   - `TIENDAS_AUTORIZADAS=monetta.myshopify.com` (o el dominio `.myshopify.com` canónico exacto de la tienda autorizada)
+   - `TIENDAS_AUTORIZADAS=<dominio canónico>.myshopify.com` (en Monetta es `fakcei-n9.myshopify.com`; ver [INSTALACION_COMERCIO.md](INSTALACION_COMERCIO.md))
    - `OPERADORES_AUTORIZADOS=<sub del operador>`
    - `PILOTO_VIGENCIA_HASTA=<ISO-8601 UTC>`
    - Moneda `MXN` y permiso `write_gift_cards` comprobados por GraphQL antes de cobrar

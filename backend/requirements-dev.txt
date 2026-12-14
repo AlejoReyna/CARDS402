@@ -2,3 +2,7 @@
 pytest>=8
 moto[dynamodb,secretsmanager]>=5
 boto3>=1.34
+mcp>=2
+Pillow>=10
+google-genai>=1
+qrcode>=7.4
