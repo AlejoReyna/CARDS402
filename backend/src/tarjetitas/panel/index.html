@@ -59,7 +59,7 @@
           </select>
         </div>
         <div class="tt-field">
-          <label for="telefono">Celular para CoDi (10 dígitos)</label>
+          <label for="telefono" id="telefono-label">Celular para CoDi (10 dígitos)</label>
           <input id="telefono" inputmode="numeric" maxlength="16" placeholder="Ej. 8112345678">
         </div>
       </div>
@@ -98,6 +98,7 @@
         </div>
         <span class="tt-badge warning">Esperando CoDi</span>
       </div>
+      <div id="codi-qr" class="tt-codi-qr oculto" aria-label="Código QR de pago CoDi"></div>
     </section>
 
     <div id="banner-verificado" class="tt-proof-banner oculto" role="status" aria-live="polite">

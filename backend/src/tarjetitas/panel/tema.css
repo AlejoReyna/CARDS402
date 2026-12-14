@@ -1372,3 +1372,7 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* QR de pago CoDi: fondo blanco fijo para que el banco lo lea en modo oscuro. */
+.tt-codi-qr { display: flex; justify-content: center; padding: 16px 0 4px; }
+.tt-codi-qr svg { width: min(280px, 80vw); height: auto; background: #fff; padding: 8px; border-radius: 8px; }

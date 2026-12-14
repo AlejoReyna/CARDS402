@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .. import diseno as dismod
 from .. import dominio as d
+from .. import qr as qrmod
 from .. import servicio as s
 from ..activos import ActivoInvalido, validar_activo
 from ..entrega import csv_del_lote, entregas_del_lote
@@ -282,6 +283,12 @@ def _vista_lote(lote: dict) -> dict:
             "diseno_version", "marca_version_origen", "dedicatoria",
         )
     }
+    # Cobro por QR CoDi: el panel muestra el código mientras el pago sigue pendiente.
+    if lote.get("metodo") == "qr" and lote.get("qr") and lote.get("estado") in (d.PENDIENTE_PAGO, d.COBRO_INCIERTO):
+        try:
+            vista["qr_svg"] = qrmod.svg(str(lote["qr"]))
+        except ValueError:
+            vista["qr_svg"] = None
     if lote.get("diseno"):
         try:
             vista["diseno"] = dismod.normalizar_diseno(lote["diseno"])
