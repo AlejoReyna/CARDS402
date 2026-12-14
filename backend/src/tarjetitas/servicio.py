@@ -65,10 +65,76 @@ def _vigencia_piloto_activa(vigencia_iso: str, ahora_ts: int | None = None, marg
         return False
 
 
+def _comercio_de_tienda(ctx: Contexto, nombre_tienda: str) -> dict | None:
+    dom = str(nombre_tienda or "").strip().lower()
+    if not dom or not hasattr(ctx.repo, "comercio"):
+        return None
+    return ctx.repo.comercio(dom)
+
+
+def topes_efectivos(ctx: Contexto, nombre_tienda: str | None = None) -> dict[str, int]:
+    """Topes efectivos por tienda: siempre acotados por los topes globales del entorno."""
+    cfg = ctx.cfg
+    tarjeta = int(cfg.tope_tarjeta_centavos)
+    lote = int(cfg.tope_lote_centavos)
+    acumulado = int(cfg.tope_acumulado_centavos)
+    comercio = _comercio_de_tienda(ctx, nombre_tienda or "")
+    if comercio and isinstance(comercio.get("topes"), dict):
+        ct = comercio["topes"]
+        if ct.get("tarjeta") is not None:
+            tarjeta = min(tarjeta, max(0, int(ct["tarjeta"])))
+        if ct.get("lote") is not None:
+            lote = min(lote, max(0, int(ct["lote"])))
+        if ct.get("acumulado") is not None:
+            acumulado = min(acumulado, max(0, int(ct["acumulado"])))
+    return {"tarjeta": tarjeta, "lote": lote, "acumulado": acumulado}
+
+
 def verificar_acceso_administrativo(ctx: Contexto, tienda: dict, operador_sub: str = "") -> None:
     """Autorización centralizada de operador/tienda para operaciones administrativas sensibles."""
     cfg = ctx.cfg
     nombre_tienda = (tienda.get("tienda") or "").lower()
+    client_id_tienda = str(tienda.get("client_id") or "").strip()
+    comercio = _comercio_de_tienda(ctx, nombre_tienda)
+
+    if comercio is not None:
+        if comercio.get("estado") != "activo":
+            raise d.ErrorPolitica(
+                f"El comercio {nombre_tienda or '(desconocido)'} no está activo en este entorno.",
+                codigo="tienda_no_autorizada",
+                status=403,
+            )
+        app_esperada = str(comercio.get("client_id") or "").strip()
+        if app_esperada and client_id_tienda and client_id_tienda != app_esperada:
+            raise d.ErrorPolitica(
+                f"La app ({client_id_tienda}) no está autorizada para el comercio {nombre_tienda}.",
+                codigo="app_no_autorizada",
+                status=403,
+            )
+        ops = tuple(str(o) for o in (comercio.get("operadores") or ()) if str(o).strip())
+        if cfg.entorno == "produccion":
+            if not ops:
+                raise d.ErrorPolitica(
+                    "No hay operadores autorizados configurados para este comercio.",
+                    codigo="operador_no_autorizado",
+                    status=403,
+                )
+            if not operador_sub or operador_sub not in ops:
+                raise d.ErrorPolitica(
+                    "El operador autenticado no está autorizado para operar este comercio.",
+                    codigo="operador_no_autorizado",
+                    status=403,
+                )
+        elif ops:
+            if not operador_sub or operador_sub not in ops:
+                raise d.ErrorPolitica(
+                    "El operador autenticado no está autorizado para operar esta tienda.",
+                    codigo="operador_no_autorizado",
+                    status=403,
+                )
+        return
+
+    # Respaldo legado mientras el comercio no haya sido migrado a DynamoDB
     if cfg.tiendas_autorizadas and nombre_tienda not in cfg.tiendas_autorizadas:
         raise d.ErrorPolitica(
             f"La tienda {nombre_tienda or '(desconocida)'} no está autorizada en este entorno.",
@@ -105,9 +171,11 @@ def verificar_politica_operacion(
     para_emision: bool = False,
     ahora_ts: int | None = None,
 ) -> None:
-    """Comprueba apagado de emergencia, entorno, piloto autorizado, moneda MXN y permisos."""
+    """Comprueba apagado de emergencia, entorno, piloto autorizado, comercio, moneda MXN y permisos."""
     cfg = ctx.cfg
     nombre_tienda = (tienda.get("tienda") or "").lower()
+    client_id_tienda = str(tienda.get("client_id") or "").strip()
+    comercio = _comercio_de_tienda(ctx, nombre_tienda)
 
     if cfg.apagado_emergencia:
         raise d.ErrorPolitica(
@@ -123,6 +191,21 @@ def verificar_politica_operacion(
             codigo="staging_solo_lectura",
             status=403,
         )
+
+    if comercio is not None:
+        if comercio.get("estado") != "activo":
+            raise d.ErrorPolitica(
+                f"El comercio {nombre_tienda or '(desconocido)'} no está activo en este entorno.",
+                codigo="tienda_no_autorizada",
+                status=403,
+            )
+        app_esperada = str(comercio.get("client_id") or "").strip()
+        if app_esperada and client_id_tienda and client_id_tienda != app_esperada:
+            raise d.ErrorPolitica(
+                f"La app ({client_id_tienda}) no está autorizada para el comercio {nombre_tienda}.",
+                codigo="app_no_autorizada",
+                status=403,
+            )
 
     if cfg.entorno != "simulacion":
         if not para_emision and cfg.entorno != "produccion":
@@ -163,7 +246,20 @@ def verificar_politica_operacion(
                 codigo="piloto_vencido",
                 status=403,
             )
-        if not cfg.tiendas_autorizadas or nombre_tienda not in cfg.tiendas_autorizadas:
+        if comercio is not None:
+            if not para_emision and not bool(comercio.get("cobro_habilitado")):
+                raise d.ErrorPolitica(
+                    f"El cobro real por CoDi está deshabilitado para la tienda {nombre_tienda}.",
+                    codigo="cobro_comercio_deshabilitado",
+                    status=403,
+                )
+            if not bool(comercio.get("emision_habilitada")):
+                raise d.ErrorPolitica(
+                    f"La emisión real de tarjetas está deshabilitada para la tienda {nombre_tienda}.",
+                    codigo="emision_comercio_deshabilitada",
+                    status=403,
+                )
+        elif not cfg.tiendas_autorizadas or nombre_tienda not in cfg.tiendas_autorizadas:
             raise d.ErrorPolitica(
                 f"La tienda {nombre_tienda or '(desconocida)'} no está en la lista de tiendas autorizadas.",
                 codigo="tienda_no_autorizada",
@@ -317,6 +413,7 @@ def preparar(
     total = d.pesos_a_centavos(datos.get("total", "0"))
     reparto = str(datos.get("reparto") or "iguales").strip().lower()
     manual = [d.pesos_a_centavos(m) for m in datos.get("montos", [])] if reparto == "manual" else None
+    topes = topes_efectivos(ctx, (tienda or {}).get("tienda"))
     montos = d.calcular_montos(
         total,
         n,
@@ -324,8 +421,8 @@ def preparar(
         manual,
         max_tarjetas=ctx.cfg.max_tarjetas,
         min_centavos=ctx.cfg.min_centavos,
-        tope_tarjeta_centavos=ctx.cfg.tope_tarjeta_centavos,
-        tope_lote_centavos=ctx.cfg.tope_lote_centavos,
+        tope_tarjeta_centavos=topes["tarjeta"],
+        tope_lote_centavos=topes["lote"],
     )
     destinatarios, avisos_duplicados = _destinatarios(datos.get("destinatarios"), len(montos))
     tel_raw = str(datos.get("telefono_pago") or "").strip()
@@ -352,14 +449,14 @@ def preparar(
     resumen["qr_habilitado"] = ctx.cfg.qr_habilitado
     resumen["moneda"] = str((tienda or {}).get("moneda") or ctx.cfg.moneda).upper()
     resumen["topes"] = {
-        "tarjeta": ctx.cfg.tope_tarjeta_centavos,
-        "lote": ctx.cfg.tope_lote_centavos,
-        "acumulado": ctx.cfg.tope_acumulado_centavos,
+        "tarjeta": topes["tarjeta"],
+        "lote": topes["lote"],
+        "acumulado": topes["acumulado"],
     }
     if tienda:
         acum = ctx.repo.tope_acumulado(tienda["tienda"])
         resumen["topes"]["usado"] = acum
-        resumen["topes"]["disponible"] = max(0, ctx.cfg.tope_acumulado_centavos - acum)
+        resumen["topes"]["disponible"] = max(0, topes["acumulado"] - acum)
         ahora = int(time.time()) if ahora_ts is None else int(ahora_ts)
         expira = ahora + int(ctx.cfg.vigencia_cotizacion_segundos)
         h_cot = _hash_cotizacion(
@@ -519,8 +616,9 @@ def crear_lote(
 
     # Reserva atómica del tope acumulado antes de crear y cobrar
     total = sum(montos)
+    topes_tienda = topes_efectivos(ctx, tienda["tienda"])
     try:
-        ctx.repo.reservar_tope_acumulado(tienda["tienda"], total, ctx.cfg.tope_acumulado_centavos)
+        ctx.repo.reservar_tope_acumulado(tienda["tienda"], total, topes_tienda["acumulado"])
     except TopeExcedido as exc:
         ctx.repo.liberar_idempotencia(tienda["tienda"], key, lote_id)
         raise d.ErrorPolitica(str(exc), codigo="tope_acumulado_excedido", status=400) from None

@@ -1,6 +1,8 @@
 """DynamoDB de tabla única con idempotencia, topes atómicos, buffer de webhooks y locks con vencimiento.
 
   PK                             SK               Qué es
+  COMERCIO#{tienda}              META             registro de comercio (app, estado, operadores, topes, flags)
+  COMERCIO#{tienda}              SOLICITUD_OP#<sub> solicitud pendiente de operador (sin DevTools)
   TIENDA#{tienda}                META             metadatos de la tienda (sin access_token en claro)
   TOPE#{tienda}                  ACUMULADO        reserva atómica de saldo emitido acumulado
   IDEM#{tienda}#{key}            META             clave de idempotencia ligada a intención de lote
@@ -13,6 +15,7 @@
 """
 from __future__ import annotations
 
+import secrets
 import time
 from datetime import datetime, timezone
 
@@ -69,6 +72,154 @@ class Repo:
     def tienda(self, tienda: str, *, consistente: bool = False) -> dict | None:
         r = self.t.get_item(Key={"PK": f"TIENDA#{tienda}", "SK": "META"}, ConsistentRead=consistente).get("Item")
         return _limpio(r) if r else None
+
+    # Registro de comercios (alta asistida y operadores por tienda) ---------
+    def comercio(self, tienda: str, *, consistente: bool = False) -> dict | None:
+        nombre = str(tienda or "").strip().lower()
+        if not nombre:
+            return None
+        r = self.t.get_item(Key={"PK": f"COMERCIO#{nombre}", "SK": "META"}, ConsistentRead=consistente).get("Item")
+        return _limpio(r) if r else None
+
+    def guardar_comercio(self, registro: dict) -> dict:
+        nombre_tienda = str(registro["tienda"]).strip().lower()
+        ahora = ahora_iso()
+        operadores = list(dict.fromkeys(
+            str(op).strip() for op in (registro.get("operadores") or []) if str(op).strip()
+        ))
+        topes_in = registro.get("topes") or {}
+        topes = {
+            k: int(topes_in[k])
+            for k in ("tarjeta", "lote", "acumulado")
+            if topes_in.get(k) is not None
+        }
+        item = {
+            "PK": f"COMERCIO#{nombre_tienda}",
+            "SK": "META",
+            "gsi1pk": "COMERCIOS",
+            "gsi1sk": f"COMERCIO#{nombre_tienda}",
+            "tienda": nombre_tienda,
+            "client_id": str(registro.get("client_id") or "").strip(),
+            "nombre": str(registro.get("nombre") or nombre_tienda).strip(),
+            "estado": str(registro.get("estado") or "activo").strip().lower(),
+            "operadores": operadores,
+            "topes": topes,
+            "cobro_habilitado": bool(registro.get("cobro_habilitado", False)),
+            "emision_habilitada": bool(registro.get("emision_habilitada", False)),
+            "creado": str(registro.get("creado") or ahora),
+            "actualizado": ahora,
+        }
+        self.t.put_item(Item=item)
+        return _limpio(item)
+
+    def listar_comercios(self, limite: int = 200) -> list[dict]:
+        r = self.t.query(
+            IndexName="gsi1",
+            KeyConditionExpression=Key("gsi1pk").eq("COMERCIOS"),
+            Limit=limite,
+        )
+        return [_limpio(it) for it in r.get("Items", [])]
+
+    def registrar_solicitud_operador(
+        self,
+        tienda: str,
+        sub: str,
+        client_id: str = "",
+        *,
+        ahora_ts: int | None = None,
+    ) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        ahora = ahora_iso()
+        ahora_num = int(time.time()) if ahora_ts is None else int(ahora_ts)
+        ttl_val = ahora_num + 7 * 86400
+        codigo_nuevo = f"OP-{secrets.token_hex(3).upper()}"
+        r = self.t.update_item(
+            Key={"PK": f"COMERCIO#{nombre_tienda}", "SK": f"SOLICITUD_OP#{op_sub}"},
+            UpdateExpression=(
+                "SET tienda=:t, #sub=:s, client_id=:c, "
+                "codigo_solicitud=if_not_exists(codigo_solicitud, :cod), "
+                "creado=if_not_exists(creado, :a), ultimo_intento=:a, "
+                "intentos=if_not_exists(intentos, :cero) + :uno, #ttl=:ttl"
+            ),
+            ExpressionAttributeNames={"#sub": "sub", "#ttl": "ttl"},
+            ExpressionAttributeValues={
+                ":t": nombre_tienda,
+                ":s": op_sub,
+                ":c": str(client_id or "").strip(),
+                ":cod": codigo_nuevo,
+                ":a": ahora,
+                ":cero": 0,
+                ":uno": 1,
+                ":ttl": ttl_val,
+            },
+            ReturnValues="ALL_NEW",
+        )
+        return _limpio(r["Attributes"])
+
+    def solicitudes_operador(self, tienda: str, *, ahora_ts: int | None = None) -> list[dict]:
+        nombre_tienda = str(tienda or "").strip().lower()
+        ahora_num = int(time.time()) if ahora_ts is None else int(ahora_ts)
+        r = self.t.query(
+            KeyConditionExpression=Key("PK").eq(f"COMERCIO#{nombre_tienda}") & Key("SK").begins_with("SOLICITUD_OP#"),
+            ConsistentRead=True,
+        )
+        salida = []
+        for it in r.get("Items", []):
+            ttl_val = int(it.get("ttl") or 0)
+            if ttl_val and ttl_val < ahora_num:
+                continue
+            salida.append(_limpio(it))
+        salida.sort(key=lambda x: str(x.get("ultimo_intento") or ""), reverse=True)
+        return salida
+
+    def eliminar_solicitud_operador(self, tienda: str, sub: str) -> None:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        self.t.delete_item(Key={"PK": f"COMERCIO#{nombre_tienda}", "SK": f"SOLICITUD_OP#{op_sub}"})
+
+    def agregar_operador_comercio(self, tienda: str, sub: str) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        actual = self.comercio(nombre_tienda, consistente=True)
+        if not actual:
+            raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.")
+        operadores = list(dict.fromkeys([*(actual.get("operadores") or []), op_sub]))
+        try:
+            r = self.t.update_item(
+                Key={"PK": f"COMERCIO#{nombre_tienda}", "SK": "META"},
+                UpdateExpression="SET operadores=:ops, actualizado=:a",
+                ConditionExpression="attribute_exists(PK)",
+                ExpressionAttributeValues={":ops": operadores, ":a": ahora_iso()},
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.") from None
+            raise
+        self.eliminar_solicitud_operador(nombre_tienda, op_sub)
+        return _limpio(r["Attributes"])
+
+    def quitar_operador_comercio(self, tienda: str, sub: str) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        actual = self.comercio(nombre_tienda, consistente=True)
+        if not actual:
+            raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.")
+        operadores = [str(o) for o in (actual.get("operadores") or []) if str(o) != op_sub]
+        try:
+            r = self.t.update_item(
+                Key={"PK": f"COMERCIO#{nombre_tienda}", "SK": "META"},
+                UpdateExpression="SET operadores=:ops, actualizado=:a",
+                ConditionExpression="attribute_exists(PK)",
+                ExpressionAttributeValues={":ops": operadores, ":a": ahora_iso()},
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.") from None
+            raise
+        return _limpio(r["Attributes"])
 
     def guardar_instalacion(self, tienda: str, client_id: str, info: dict) -> None:
         scopes = list(info.get("scopes") or [])

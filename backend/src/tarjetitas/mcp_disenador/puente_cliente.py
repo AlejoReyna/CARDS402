@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -50,31 +51,44 @@ class ClientePuente:
                 "¿Está activo `make monetta-connect`?"
             ) from exc
 
-    def salud(self) -> dict[str, Any]:
-        return self._peticion("GET", "/api/mcp/salud")
+    @property
+    def tiendas(self) -> tuple[str, ...]:
+        return self._cfg.tiendas_permitidas
 
-    def marca_tienda(self) -> dict[str, Any]:
-        res = self._peticion("GET", "/api/mcp/marca")
-        tienda = res.get("tienda")
-        if not isinstance(tienda, dict):
+    def _ruta_con_tienda(self, ruta: str, tienda: str | None) -> str:
+        t = str(tienda or self._cfg.tienda).strip().lower()
+        if not t:
+            return ruta
+        sep = "&" if "?" in ruta else "?"
+        return f"{ruta}{sep}tienda={urllib.parse.quote(t, safe='')}"
+
+    def salud(self, tienda: str | None = None) -> dict[str, Any]:
+        return self._peticion("GET", self._ruta_con_tienda("/api/mcp/salud", tienda))
+
+    def marca_tienda(self, tienda: str | None = None) -> dict[str, Any]:
+        res = self._peticion("GET", self._ruta_con_tienda("/api/mcp/marca", tienda))
+        reg = res.get("tienda")
+        if not isinstance(reg, dict):
             raise ErrorPuente("Respuesta de marca inválida")
-        return tienda
+        return reg
 
-    def borrador(self) -> dict | None:
-        res = self._peticion("GET", "/api/mcp/borrador")
+    def borrador(self, tienda: str | None = None) -> dict | None:
+        res = self._peticion("GET", self._ruta_con_tienda("/api/mcp/borrador", tienda))
         b = res.get("borrador")
         return b if isinstance(b, dict) else None
 
-    def guardar_borrador(self, diseno: dict) -> dict:
-        res = self._peticion("POST", "/api/mcp/borrador", {"diseno": diseno})
+    def guardar_borrador(self, diseno: dict, tienda: str | None = None) -> dict:
+        t = str(tienda or self._cfg.tienda).strip().lower()
+        res = self._peticion("POST", self._ruta_con_tienda("/api/mcp/borrador", t), {"tienda": t, "diseno": diseno})
         b = res.get("borrador")
         if not isinstance(b, dict):
             raise ErrorPuente("No se guardó el borrador")
         return b
 
-    def activo(self, activo_id: str) -> dict | None:
+    def activo(self, activo_id: str, tienda: str | None = None) -> dict | None:
+        t = str(tienda or self._cfg.tienda).strip().lower()
         try:
-            res = self._peticion("GET", f"/api/mcp/activo/{activo_id.strip().lower()}")
+            res = self._peticion("GET", self._ruta_con_tienda(f"/api/mcp/activo/{activo_id.strip().lower()}", t))
         except ErrorPuente as exc:
             if "404" in str(exc) or "no encontrado" in str(exc).lower():
                 return None
@@ -83,7 +97,7 @@ class ClientePuente:
         binario = base64.b64decode(b64) if b64 else b""
         return {
             "activo_id": res.get("activo_id"),
-            "tienda": self._cfg.tienda,
+            "tienda": t,
             "tipo": res.get("tipo"),
             "content_type": res.get("content_type"),
             "ancho": res.get("ancho"),
@@ -91,11 +105,13 @@ class ClientePuente:
             "binario": binario,
         }
 
-    def guardar_activo(self, tipo: str, png: bytes, mime: str, ancho: int, alto: int) -> str:
+    def guardar_activo(self, tipo: str, png: bytes, mime: str, ancho: int, alto: int, tienda: str | None = None) -> str:
+        t = str(tienda or self._cfg.tienda).strip().lower()
         res = self._peticion(
             "POST",
-            "/api/mcp/activo",
+            self._ruta_con_tienda("/api/mcp/activo", t),
             {
+                "tienda": t,
                 "tipo": tipo,
                 "datos": base64.b64encode(png).decode("ascii"),
             },

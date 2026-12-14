@@ -25,6 +25,13 @@ class ConfigPuente:
     backend_url: str
     token: str
     tienda: str
+    tiendas: tuple[str, ...] = ()
+
+    @property
+    def tiendas_permitidas(self) -> tuple[str, ...]:
+        if self.tiendas:
+            return self.tiendas
+        return (self.tienda,) if self.tienda else ()
 
 
 def token_puente_configurado() -> str:
@@ -91,22 +98,31 @@ def cargar_config_puente() -> ConfigPuente | None:
     if not datos:
         url = os.environ.get("TARJETITAS_MCP_BACKEND_URL", "").strip().rstrip("/")
         token = os.environ.get("TARJETITAS_MCP_BRIDGE_TOKEN", "").strip()
-        tienda = (
-            os.environ.get("TARJETITAS_MCP_TIENDAS_AUTORIZADAS", "").split(",")[0].strip().lower()
-            or os.environ.get("TARJETITAS_MCP_BRIDGE_TIENDA", "").strip().lower()
-        )
-        if url and token and tienda:
-            datos = {"backend_url": url, "token": token, "tienda": tienda}
+        raw_tiendas = [
+            t.strip().lower()
+            for t in (os.environ.get("TARJETITAS_MCP_TIENDAS_AUTORIZADAS", "") + "," + os.environ.get("TARJETITAS_MCP_BRIDGE_TIENDA", "")).split(",")
+            if t.strip()
+        ]
+        tiendas_unicas = list(dict.fromkeys(raw_tiendas))
+        if url and token and tiendas_unicas:
+            datos = {"backend_url": url, "token": token, "tienda": tiendas_unicas[0], "tiendas": tiendas_unicas}
     if not datos:
         return None
     url = str(datos.get("backend_url") or "").strip().rstrip("/")
     token = str(datos.get("token") or "").strip()
-    tienda = str(datos.get("tienda") or "").strip().lower()
+    tiendas_raw = datos.get("tiendas") or ([datos.get("tienda")] if datos.get("tienda") else [])
+    tiendas = tuple(
+        t for t in dict.fromkeys(str(x or "").strip().lower() for x in tiendas_raw)
+        if t and _DOMINIO_TIENDA.match(t)
+    )
+    tienda = str(datos.get("tienda") or (tiendas[0] if tiendas else "")).strip().lower()
     if not url or not token or not tienda or not _DOMINIO_TIENDA.match(tienda):
         return None
+    if tienda not in tiendas:
+        tiendas = (tienda, *tiendas)
     if not url.startswith("http://127.0.0.1:") and not url.startswith("http://localhost:"):
         return None
-    return ConfigPuente(backend_url=url, token=token, tienda=tienda)
+    return ConfigPuente(backend_url=url, token=token, tienda=tienda, tiendas=tiendas)
 
 
 def generar_material_puente(*, backend_url: str, tienda: str) -> dict[str, str]:
@@ -131,7 +147,35 @@ def _tienda_fija(ctx) -> str:
         return fija
     if ctx.cfg.tiendas_autorizadas:
         return str(next(iter(ctx.cfg.tiendas_autorizadas))).lower()
+    if hasattr(ctx.repo, "listar_comercios"):
+        for c in ctx.repo.listar_comercios():
+            if c.get("estado") == "activo" and _DOMINIO_TIENDA.match(str(c.get("tienda") or "").lower()):
+                return str(c["tienda"]).lower()
     return ""
+
+
+def _resolver_tienda_puente(ctx, qs: dict[str, str], datos: dict[str, Any]) -> tuple[str | None, str | None]:
+    solicitada = str((qs or {}).get("tienda") or datos.get("tienda") or "").strip().lower()
+    if not solicitada:
+        fija = _tienda_fija(ctx)
+        if not fija or not _DOMINIO_TIENDA.match(fija):
+            return None, "Falta TARJETITAS_MCP_BRIDGE_TIENDA en el servidor de staging."
+        return fija, None
+    if not _DOMINIO_TIENDA.match(solicitada):
+        return None, "Tienda inválida para el puente MCP."
+    fija = tienda_puente_configurada()
+    if fija and solicitada != fija:
+        return None, f"Con el puente de staging activo solo está autorizada {fija}."
+    comercio = ctx.repo.comercio(solicitada) if hasattr(ctx.repo, "comercio") else None
+    if comercio is not None:
+        if comercio.get("estado") != "activo":
+            return None, f"El comercio {solicitada} no está activo."
+        return solicitada, None
+    if ctx.cfg.tiendas_autorizadas and solicitada in ctx.cfg.tiendas_autorizadas:
+        return solicitada, None
+    if not fija and not ctx.cfg.tiendas_autorizadas:
+        return None, "La tienda no está autorizada en este puente MCP."
+    return None, "La tienda no está autorizada en este puente MCP."
 
 
 def despachar_puente_staging(
@@ -141,20 +185,24 @@ def despachar_puente_staging(
     cuerpo: bytes,
     headers: dict[str, str],
     cliente_ip: str | None,
+    *,
+    qs: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, str], bytes] | None:
     if not ruta.startswith("/api/mcp"):
         return None
     ok, msg = autorizar_puente(headers, cliente_ip)
     if not ok:
         return _json_resp(403, {"error": msg})
-    tienda = _tienda_fija(ctx)
-    if not tienda or not _DOMINIO_TIENDA.match(tienda):
-        return _json_resp(503, {"error": "Falta TARJETITAS_MCP_BRIDGE_TIENDA en el servidor de staging."})
 
     try:
         datos = json.loads(cuerpo.decode("utf-8") or "{}") if cuerpo else {}
     except json.JSONDecodeError:
         return _json_resp(400, {"error": "JSON inválido"})
+
+    tienda, err_tienda = _resolver_tienda_puente(ctx, qs or {}, datos if isinstance(datos, dict) else {})
+    if not tienda:
+        status = 503 if (err_tienda or "").startswith("Falta ") else 403
+        return _json_resp(status, {"error": err_tienda or "Tienda no autorizada"})
 
     if metodo == "GET" and ruta == "/api/mcp/salud":
         reg = ctx.repo.tienda(tienda)
