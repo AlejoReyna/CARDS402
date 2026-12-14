@@ -334,22 +334,22 @@ def test_cli_alta_y_aprobacion_operador_sin_devtools(ctx, capsys):
     assert resp["solicitud_codigo"] in resp["error"]
     assert intercambios == []
 
-    # 4) Listar solicitudes pendientes por CLI y aprobar sin DevTools (sin --sub, usando --codigo o solicitud única)
-    assert cli_comercios.main(["solicitudes", "--tienda", TIENDA_A], repo=ctx.repo) == 0
+    # 4) Listar solicitudes pendientes por CLI y aprobar sin DevTools (con --codigo)
+    assert cli_comercios.main(["solicitudes", "--entorno", "produccion", "--tienda", TIENDA_A], repo=ctx.repo) == 0
     out_sol = json.loads(capsys.readouterr().out)
     assert len(out_sol["solicitudes"]) == 1
     assert out_sol["solicitudes"][0]["codigo_solicitud"] == resp["solicitud_codigo"]
 
-    # Si un segundo operador también intenta entrar, la aprobación automática sin código exige desambiguar
+    # Sin código ni sub no se aprueba a nadie
     tok_999 = token_sesion(tienda=TIENDA_A, client_id=CLIENT_A, secreto=SECRET_A, sub="888002")
     st2, resp2 = api("GET", "/api/estado", token=tok_999)
     assert st2 == 403 and resp2["solicitud_codigo"] != resp["solicitud_codigo"]
-    assert cli_comercios.main(["aprobar-operador", "--tienda", TIENDA_A], repo=ctx.repo) == 2
+    assert cli_comercios.main(["aprobar-operador", "--entorno", "produccion", "--tienda", TIENDA_A], repo=ctx.repo) == 2
     capsys.readouterr()
 
     # Aprobar al primero usando --codigo (sin DevTools)
     assert cli_comercios.main(
-        ["aprobar-operador", "--tienda", TIENDA_A, "--codigo", resp["solicitud_codigo"]],
+        ["aprobar-operador", "--entorno", "produccion", "--tienda", TIENDA_A, "--codigo", resp["solicitud_codigo"]],
         repo=ctx.repo,
     ) == 0
     capsys.readouterr()
@@ -358,13 +358,13 @@ def test_cli_alta_y_aprobacion_operador_sin_devtools(ctx, capsys):
     assert api("GET", "/api/estado", token=tok_888)[0] == 200
     assert api("GET", "/api/estado", token=tok_999)[0] == 403
 
-    # 6) Revocar operador lo vuelve a bloquear, y aprobación automática cuando hay una única solicitud pendiente
-    assert cli_comercios.main(["revocar-operador", "--tienda", TIENDA_A, "--sub", "888001"], repo=ctx.repo) == 0
+    # 6) Revocar operador lo vuelve a bloquear; ni con una única solicitud se aprueba sin identificarla
+    assert cli_comercios.main(["revocar-operador", "--entorno", "produccion", "--tienda", TIENDA_A, "--sub", "888001"], repo=ctx.repo) == 0
     assert api("GET", "/api/estado", token=tok_888)[0] == 403
     ctx.repo.eliminar_solicitud_operador(TIENDA_A, "888001")
     assert len(ctx.repo.solicitudes_operador(TIENDA_A)) == 1  # solo queda 888002
-    assert cli_comercios.main(["aprobar-operador", "--tienda", TIENDA_A], repo=ctx.repo) == 0
-    assert api("GET", "/api/estado", token=tok_999)[0] == 200
+    assert cli_comercios.main(["aprobar-operador", "--entorno", "produccion", "--tienda", TIENDA_A], repo=ctx.repo) == 2
+    assert api("GET", "/api/estado", token=tok_999)[0] == 403
 
 
 def test_mcp_aws_y_puente_soportan_multiples_comercios_y_aislan_activos(ctx, monkeypatch):
@@ -438,4 +438,67 @@ def test_mcp_aws_y_puente_soportan_multiples_comercios_y_aislan_activos(ctx, mon
         monkeypatch.delenv("TARJETITAS_MCP_BACKEND_URL", raising=False)
         monkeypatch.delenv("TARJETITAS_MCP_TIENDAS_AUTORIZADAS", raising=False)
         monkeypatch.delenv("TARJETITAS_MCP_BRIDGE_TOKEN", raising=False)
+        reiniciar_almacen_para_pruebas()
+
+
+def test_repetir_alta_no_reactiva_ni_cambia_interruptores(ctx):
+    for repo in (ctx.repo, RepoMemoria()):
+        cmod.dar_de_alta_comercio(
+            repo, tienda=TIENDA_A, client_id=CLIENT_A, cobro_habilitado=True, emision_habilitada=True,
+        )
+        token = cmod.emitir_token_mcp(repo, tienda=TIENDA_A)
+        cmod.configurar_comercio(repo, tienda=TIENDA_A, estado="suspendido")
+        repetido = cmod.dar_de_alta_comercio(repo, tienda=TIENDA_A, client_id=CLIENT_A)
+        assert repetido["estado"] == "suspendido"
+        assert repetido["cobro_habilitado"] is True and repetido["emision_habilitada"] is True
+        assert cmod.tienda_de_token_mcp(repo, token) is None  # suspendido
+        cmod.configurar_comercio(repo, tienda=TIENDA_A, estado="activo")
+        assert cmod.tienda_de_token_mcp(repo, token) == TIENDA_A
+
+
+def test_cli_exige_entorno(ctx):
+    assert cli_comercios.main(["listar"], repo=ctx.repo) == 2
+
+
+def test_mcp_http_token_de_comercio_solo_ve_su_tienda(ctx, monkeypatch):
+    """Recorre el ASGI real: el límite del token debe llegar hasta la herramienta."""
+    from starlette.testclient import TestClient
+
+    from tarjetitas.mcp_disenador.servidor_aws import crear_aplicacion_mcp
+
+    _activar_produccion_global(ctx)
+    cmod.dar_de_alta_comercio(ctx.repo, tienda=TIENDA_A, client_id=CLIENT_A)
+    cmod.dar_de_alta_comercio(ctx.repo, tienda=TIENDA_B, client_id=CLIENT_B)
+    token_a = cmod.emitir_token_mcp(ctx.repo, tienda=TIENDA_A)
+    monkeypatch.setenv("MCP_HTTP_TOKEN", "token-interno")
+    monkeypatch.setenv("TARJETITAS_MCP_ALMACEN", "aws")
+
+    def llamar(token: str, tienda: str) -> tuple[int, str]:
+        reiniciar_almacen_para_pruebas()
+        with TestClient(crear_aplicacion_mcp()) as cliente:
+            r = cliente.post(
+                "/mcp",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                    "name": "guardar_borrador",
+                    "arguments": {"tienda": tienda, "diseno": {
+                        "nombre_visible": "Prueba", "plantilla": "orbita", "tipografia": "elegante",
+                        "paleta": list(dmod.PALETAS["ciruela"]),
+                    }},
+                }},
+            )
+        return r.status_code, r.text
+
+    try:
+        estado, texto = llamar(token_a, TIENDA_A)
+        assert estado == 200 and '"isError":false' in texto.replace(" ", ""), texto
+        estado, texto = llamar(token_a, TIENDA_B)
+        assert estado == 200 and "solo da acceso" in texto, texto
+        assert ctx.repo.mcp_borrador(TIENDA_B) is None
+        estado, texto = llamar("token-interno", TIENDA_B)
+        assert '"isError":false' in texto.replace(" ", ""), texto
+        assert llamar(token_a + "0", TIENDA_A)[0] == 401
+        cmod.revocar_token_mcp(ctx.repo, tienda=TIENDA_A)
+        assert llamar(token_a, TIENDA_A)[0] == 401
+    finally:
         reiniciar_almacen_para_pruebas()

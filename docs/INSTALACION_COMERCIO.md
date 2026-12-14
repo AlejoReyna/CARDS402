@@ -80,7 +80,7 @@ cd shopify-app && shopify app deploy --config <comercio> --allow-updates
 
 ### 4. Dar de alta el comercio en DynamoDB (un comando, sin redesplegar)
 
-Si el stack ya está desplegado en `produccion`, registra el comercio directamente en DynamoDB (arranca con cobro y emisión en `0` por seguridad):
+Si el stack ya está desplegado en `produccion`, registra el comercio directamente en DynamoDB (un comercio nuevo arranca activo, con cobro y emisión apagados; repetir el alta no cambia su estado ni sus interruptores):
 
 ```bash
 make comercio-alta \
@@ -100,9 +100,7 @@ backend/.venv/bin/python scripts/comercios.py alta \
   --nombre "Tienda Nueva" \
   --tope-tarjeta 50000 \
   --tope-lote 100000 \
-  --tope-acumulado 200000 \
-  --cobro 0 \
-  --emision 0
+  --tope-acumulado 200000
 ```
 
 - Este paso **no** toca `TIENDAS_AUTORIZADAS` ni `OPERADORES_AUTORIZADOS` y **no** bloquea comercios aún no migrados (como Monetta).
@@ -125,16 +123,13 @@ Instala y acepta permisos **el dueño o un administrador autorizado**.
 ### 6. Autorizar al operador (sin DevTools)
 
 1. El operador abre la app en su admin de Shopify. El servidor valida el token firmado de Shopify, registra automáticamente la solicitud pendiente y muestra en pantalla un código corto (ej. `OP-4F9A2C`).
-2. Consulta solicitudes pendientes (opcional si hay varias):
+2. Consulta solicitudes pendientes (opcional):
    ```bash
    make comercio-solicitudes ENTORNO=produccion TIENDA=tienda-nueva.myshopify.com
    ```
 3. Aprueba al operador sin redesplegar ni usar DevTools:
    ```bash
-   # Si solo hay una solicitud pendiente para esa tienda:
-   make comercio-aprobar-operador ENTORNO=produccion TIENDA=tienda-nueva.myshopify.com
-
-   # O indicando el código mostrado en pantalla:
+   # Pide a la persona el código de SU pantalla por un canal que la identifique (no lo tomes de la lista):
    make comercio-aprobar-operador ENTORNO=produccion TIENDA=tienda-nueva.myshopify.com CODIGO=OP-4F9A2C
    ```
 4. El operador recarga la app en Shopify Admin. Su acceso queda aislado únicamente a esa tienda.
@@ -143,6 +138,25 @@ Instala y acepta permisos **el dueño o un administrador autorizado**.
    backend/.venv/bin/python scripts/comercios.py revocar-operador \
      --entorno produccion --tienda tienda-nueva.myshopify.com --sub <sub_operador>
    ```
+
+### Token del MCP Diseñador (opcional)
+
+Si el comercio va a usar el MCP, entrégale **su** token, limitado a su tienda:
+
+```bash
+backend/.venv/bin/python scripts/comercios.py token-mcp --entorno produccion --tienda tienda-nueva.myshopify.com
+```
+
+Se muestra una sola vez; generar otro invalida el anterior y `--revocar` lo anula. **Nunca** entregues `MCP_HTTP_TOKEN`: es interno y ve todas las tiendas.
+
+### Migrar un comercio que hoy usa variables (Monetta)
+
+Al registrarlo, `TIENDAS_AUTORIZADAS` y `OPERADORES_AUTORIZADOS` dejan de contar para él. Incluye a sus operadores en el mismo comando o quedarán fuera. Requiere que este código ya esté desplegado.
+
+```bash
+make comercio-alta ENTORNO=produccion TIENDA=fakcei-n9.myshopify.com \
+  CLIENT_ID=6122a03d94f0e81070617ac6e9f71f4b OPERADORES=<sub>
+```
 
 ### 7. Marca
 

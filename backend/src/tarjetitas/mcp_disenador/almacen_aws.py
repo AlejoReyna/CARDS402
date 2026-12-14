@@ -7,6 +7,7 @@ from .. import diseno as dmod
 from ..handlers.comun import contexto
 from ..servidor_local import DEMO_TIENDA
 from ..shopify import DOMINIO_TIENDA
+from .alcance import TIENDA_DEL_TOKEN
 from .almacen import TiendaNoAutorizada
 
 
@@ -25,6 +26,9 @@ class AlmacenAws:
         nombre = str(tienda or "").strip().lower()
         if not DOMINIO_TIENDA.match(nombre):
             raise TiendaNoAutorizada("Indica una tienda válida (*.myshopify.com).")
+        limite = TIENDA_DEL_TOKEN.get()
+        if limite is not None and nombre != limite:
+            raise TiendaNoAutorizada(f"Este token solo da acceso a {limite}.")
         autorizadas = tuple(t.strip().lower() for t in self._ctx.cfg.tiendas_autorizadas if t.strip())
         if self.modo_demo():
             if nombre != DEMO_TIENDA:
