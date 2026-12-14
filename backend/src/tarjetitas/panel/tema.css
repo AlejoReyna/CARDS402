@@ -985,6 +985,10 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   gap: 16px;
   align-items: start;
 }
+.tt-delivery-split > * {
+  min-width: 0;
+  max-width: 100%;
+}
 .tt-preview-aside {
   background: var(--tt-surface-sub);
   border: 1px solid var(--tt-border);
@@ -993,6 +997,10 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .tt-aside-tabs {
   display: flex;
@@ -1116,6 +1124,9 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   overflow-x: auto;
   white-space: pre;
   max-height: 220px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 /* ==========================================================================
@@ -1205,7 +1216,7 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
   .tt-preview-panel,
   .tt-codi-stage,
   .tt-delivery-split,
-  .tt-brand-grid { grid-template-columns: 1fr; }
+  .tt-brand-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 520px) {

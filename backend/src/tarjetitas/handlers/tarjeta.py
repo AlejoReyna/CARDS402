@@ -18,6 +18,7 @@ from ..codigos import (
     leer_token_pagina,
 )
 from ..dominio import formato_mxn
+from ..entrega import indices_en_conflicto_gid
 from .comun import contexto, html_resp, json_resp
 
 HEADERS_PRIVADOS = {
@@ -204,9 +205,19 @@ def _resolver_tarjeta(ctx, token: str, ahora_ts: int | None = None):
             return None, None, None, "no_existe"
         lote_id, indice = viejo
 
-    lote, tarjetas = ctx.repo.lote(lote_id)
+    try:
+        lote, tarjetas = ctx.repo.lote(lote_id, consistente=True)
+    except TypeError:
+        lote, tarjetas = ctx.repo.lote(lote_id)
     tarjeta = next((t for t in tarjetas if t["indice"] == indice), None)
-    if not lote or not tarjeta or tarjeta.get("estado") != "emitida" or tarjeta.get("codigo_lo_genera_shopify"):
+    if (
+        not lote
+        or not tarjeta
+        or lote.get("estado") == "emitiendo"
+        or tarjeta.get("estado") != "emitida"
+        or tarjeta.get("codigo_lo_genera_shopify")
+        or indice in indices_en_conflicto_gid(tarjetas)
+    ):
         return None, None, None, "no_lista"
     if tarjeta.get("enlace_revocado"):
         return lote, tarjeta, None, "revocado"

@@ -61,7 +61,7 @@ class RepoMemoria:
         self._servicios: dict[str, dict] = {}
         self._num_ref = 100
 
-    def tienda(self, tienda: str) -> dict | None:
+    def tienda(self, tienda: str, *, consistente: bool = False) -> dict | None:
         with self._lock:
             t = self._tiendas.get(tienda)
             return copy.deepcopy(t) if t else None
@@ -123,6 +123,42 @@ class RepoMemoria:
             actual = int(self._topes.get(tienda, 0))
             self._topes[tienda] = max(0, actual - int(monto_centavos))
 
+    def liberar_tope_lote_idempotente(
+        self,
+        lote_id: str,
+        tienda: str,
+        monto_centavos: int,
+        *,
+        nuevo_estado: str | None = None,
+        desde: tuple[str, ...] | None = None,
+        alerta: str | None = None,
+    ) -> bool:
+        with self._lock:
+            l = self._lotes.get(lote_id)
+            if not l or l.get("cupo_liberado"):
+                return False
+            if desde and l.get("estado") not in desde:
+                return False
+            l["cupo_liberado"] = True
+            if nuevo_estado:
+                l["estado"] = nuevo_estado
+            if alerta is not None:
+                l["alerta"] = alerta[:300]
+            l["actualizado"] = ahora_iso()
+            self.liberar_tope_acumulado(tienda, monto_centavos)
+            return True
+
+    def adquirir_lock_token_shopify(self, tienda: str, worker_id: str, ahora_ts: int, lease_seg: int = 30) -> bool:
+        return True
+
+    def liberar_lock_token_shopify(self, tienda: str, worker_id: str) -> None:
+        return None
+
+    def obtener_idempotencia(self, tienda: str, key: str) -> dict | None:
+        with self._lock:
+            pk = f"{tienda}#{key}"
+            return copy.deepcopy(self._idem[pk]) if pk in self._idem else None
+
     def reservar_idempotencia(self, tienda: str, key: str, intent_hash: str, lote_id: str) -> dict | None:
         with self._lock:
             pk = f"{tienda}#{key}"
@@ -148,7 +184,7 @@ class RepoMemoria:
             self._lotes[lid] = copy.deepcopy(lote)
             self._tarjetas[lid] = {t["indice"]: copy.deepcopy(t) for t in tarjetas}
 
-    def lote(self, lote_id: str) -> tuple[dict | None, list[dict]]:
+    def lote(self, lote_id: str, *, consistente: bool = False) -> tuple[dict | None, list[dict]]:
         with self._lock:
             meta = self._lotes.get(lote_id)
             if not meta:
@@ -169,6 +205,17 @@ class RepoMemoria:
                 if qr:
                     self._lotes[lote_id]["qr"] = qr
 
+    def vincular_proveedor_cobro_atomico(self, lote_id: str, metodo: str, proveedor_id: str) -> bool:
+        with self._lock:
+            l = self._lotes.get(lote_id)
+            if not l or l.get("estado") not in (d.PENDIENTE_PAGO, d.COBRO_INCIERTO):
+                return False
+            actual = l.get("proveedor_id") or ""
+            if actual and actual != proveedor_id:
+                return False
+            l.update(metodo=metodo, proveedor_id=proveedor_id, actualizado=ahora_iso())
+            return True
+
     def marcar_cobro_incierto(self, lote_id: str, motivo: str) -> None:
         with self._lock:
             l = self._lotes.get(lote_id)
@@ -183,6 +230,28 @@ class RepoMemoria:
                 l["alerta"] = alerta[:300]
                 if nuevo_estado:
                     l["estado"] = nuevo_estado
+
+    def marcar_alerta_lote_condicional(
+        self,
+        lote_id: str,
+        alerta: str,
+        nuevo_estado: str,
+        *,
+        desde: tuple[str, ...],
+        proveedor_esperado: str | None = None,
+    ) -> bool:
+        with self._lock:
+            l = self._lotes.get(lote_id)
+            if not l or l.get("estado") not in desde:
+                return False
+            if proveedor_esperado is not None:
+                actual = l.get("proveedor_id") or ""
+                if actual != proveedor_esperado:
+                    return False
+            l["estado"] = nuevo_estado
+            l["alerta"] = alerta[:300]
+            l["actualizado"] = ahora_iso()
+            return True
 
     def cambiar_estado(self, lote_id: str, nuevo: str, desde: tuple[str, ...]) -> bool:
         with self._lock:
@@ -236,7 +305,10 @@ class RepoMemoria:
             return sum(1 for c in self._cobros.values() if c.get("lote_id") == lote_id)
 
     def marcar_monto_incorrecto(self, lote_id: str, transaction_id: str, monto: int) -> None:
-        self.marcar_alerta_lote(lote_id, f"pago {transaction_id} por {monto} centavos no coincide")
+        self.marcar_alerta_lote(
+            lote_id,
+            f"Pago recibido por {d.formato_mxn(monto)} MXN no coincide con el importe autorizado.",
+        )
 
     def adquirir_lease_emision(self, lote_id: str, worker_id: str, ahora_ts: int, lease_seg: int) -> bool:
         with self._lock:
@@ -286,15 +358,30 @@ class RepoMemoria:
                 return True
             return False
 
-    def actualizar_tarjeta(self, lote_id: str, indice: int, **campos) -> None:
+    def actualizar_tarjeta(self, lote_id: str, indice: int, *, worker_id: str | None = None, **campos) -> bool:
         with self._lock:
             t = self._tarjetas.get(lote_id, {}).get(indice)
-            if t:
-                t.update(campos)
-                t["actualizado"] = ahora_iso()
+            if not t:
+                return False
+            if worker_id is not None and (t.get("lock_id") != worker_id or t.get("estado") != d.T_EMITIENDO):
+                return False
+            t.update(campos)
+            t["actualizado"] = ahora_iso()
+            return True
 
     def revocar_enlace_tarjeta(self, lote_id: str, indice: int) -> None:
         self.actualizar_tarjeta(lote_id, indice, enlace_revocado=True, enlace_revocado_en=ahora_iso())
+
+    def marcar_tarjeta_conflicto_gid(self, lote_id: str, indice: int, motivo: str) -> None:
+        self.actualizar_tarjeta(
+            lote_id,
+            indice,
+            estado=d.T_REVISION_MANUAL,
+            enlace_revocado=True,
+            enlace_revocado_en=ahora_iso(),
+            error=motivo[:250],
+            lock_expira=0,
+        )
 
     def marcar_tarjeta_revelada(self, lote_id: str, indice: int) -> None:
         with self._lock:
@@ -329,7 +416,7 @@ class SecretosMemoria:
     def tienda(self, tienda: str) -> dict | None:
         return None
 
-    def token_shopify(self, tienda: str) -> dict | None:
+    def token_shopify(self, tienda: str, *, forzar_lectura: bool = False) -> dict | None:
         return self._shopify_tokens.get(tienda)
 
     def guardar_token_shopify(
@@ -351,7 +438,11 @@ class SecretosMemoria:
             datos["refresh_token_expires_at"] = int(refresh_token_expires_at)
         self._shopify_tokens[tienda] = datos
 
-    def invalidar_token_shopify(self, tienda: str) -> None:
+    def invalidar_token_shopify(self, tienda: str, *, solo_si_token: str | None = None) -> None:
+        if solo_si_token:
+            actual = self._shopify_tokens.get(tienda) or {}
+            if actual.get("access_token") and actual.get("access_token") != solo_si_token:
+                return
         self._shopify_tokens[tienda] = None
 
 
@@ -547,6 +638,13 @@ class SesionDemo:
         )
 
     def exportar_estado(self) -> dict:
+        # Limitar historial persistido en DynamoDB (máx. 15 lotes y 30 eventos/lote) para mantenerse muy debajo de 400 KB
+        lotes_ordenados = sorted(
+            self.repo._lotes.values(),
+            key=lambda l: l.get("creado", ""),
+            reverse=True,
+        )[:15]
+        lids_activos = {l["lote_id"] for l in lotes_ordenados}
         return {
             "sid": self.sid,
             "whsec": self.whsec,
@@ -554,22 +652,29 @@ class SesionDemo:
             "repo": {
                 "tiendas": self.repo._tiendas,
                 "topes": self.repo._topes,
-                "idem": self.repo._idem,
-                "lotes": self.repo._lotes,
-                "tarjetas": {lid: {str(idx): t for idx, t in mapa.items()} for lid, mapa in self.repo._tarjetas.items()},
-                "webhooks_pend": self.repo._webhooks_pend,
-                "cobros": self.repo._cobros,
+                "idem": {k: v for k, v in self.repo._idem.items() if v.get("lote_id") in lids_activos},
+                "lotes": {lid: self.repo._lotes[lid] for lid in lids_activos},
+                "tarjetas": {
+                    lid: {str(idx): t for idx, t in mapa.items()}
+                    for lid, mapa in self.repo._tarjetas.items()
+                    if lid in lids_activos
+                },
+                "webhooks_pend": {lid: v for lid, v in self.repo._webhooks_pend.items() if lid in lids_activos},
+                "cobros": {k: v for k, v in self.repo._cobros.items() if v.get("lote_id") in lids_activos},
                 "num_ref": self.repo._num_ref,
             },
             "pey_contador": self.pey.contador,
-            "shopify_tarjetas": self.shopify.tarjetas,
+            "shopify_tarjetas": {k: v for k, v in self.shopify.tarjetas.items() if v.get("lote_id") in lids_activos},
             "shopify_fallar": self.shopify.fallar_siguiente_indice_1,
-            "eventos_por_lote": self.eventos_por_lote,
-            "duplicados_por_lote": self.duplicados_por_lote,
+            "eventos_por_lote": {
+                lid: evs[-30:] for lid, evs in self.eventos_por_lote.items() if lid in lids_activos
+            },
+            "duplicados_por_lote": {k: v for k, v in self.duplicados_por_lote.items() if k in lids_activos},
             "ev_seq": self._ev_seq,
             "ultimos_webhooks": {
                 lid: [base64.b64encode(raw).decode("ascii"), hdrs]
                 for lid, (raw, hdrs) in self.ultimos_webhooks.items()
+                if lid in lids_activos
             },
         }
 

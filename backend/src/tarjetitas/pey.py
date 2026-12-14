@@ -49,6 +49,8 @@ class EventoPago:
     num_ref: str | None
     bank_account_id: str | None
     externos: dict
+    currency: str | None = None
+    api_key_id: str | None = None
 
 
 class ClientePey:
@@ -149,6 +151,8 @@ def leer_evento(cuerpo: bytes) -> EventoPago | None:
         externos = {}
     num_ref = datos.get("numRef")
     bank_account_id = datos.get("bankAccountId") or (meta.get("bankAccountId") if isinstance(meta, dict) else None)
+    currency = datos.get("currency")
+    api_key_id = datos.get("apiKeyId")
     return EventoPago(
         tipo=tipo,
         metodo="push" if push else "qr",
@@ -160,4 +164,6 @@ def leer_evento(cuerpo: bytes) -> EventoPago | None:
         num_ref=str(num_ref) if num_ref is not None else None,
         bank_account_id=str(bank_account_id) if bank_account_id else None,
         externos=dict(externos),
+        currency=str(currency).upper() if currency else None,
+        api_key_id=str(api_key_id) if api_key_id else None,
     )

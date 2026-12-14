@@ -6,6 +6,7 @@ import json
 import logging
 import time
 
+from .. import dominio as d
 from ..config import Config
 from ..emisores import crear_emisor
 from ..pey import ClientePey
@@ -33,13 +34,41 @@ def construir_contexto() -> Contexto:
     cfg = Config.desde_entorno()
     secretos = Secretos(cfg.secreto_app, cfg.prefijo_secretos_tienda)
 
+    if cfg.entorno == "simulacion":
+        def _bloquear_pey(_cred: dict):
+            raise d.ErrorPolitica(
+                "ClientePey comercial está bloqueado estructuralmente en entorno simulacion.",
+                codigo="entorno_simulacion_bloqueado",
+                status=403,
+            )
+
+        def _bloquear_emisor(_tienda: dict):
+            raise d.ErrorPolitica(
+                "Emisor Shopify comercial está bloqueado estructuralmente en entorno simulacion.",
+                codigo="entorno_simulacion_bloqueado",
+                status=403,
+            )
+
+        return Contexto(
+            cfg=cfg,
+            repo=Repo(cfg.tabla),
+            secretos=secretos,
+            fabrica_pey=_bloquear_pey,
+            fabrica_emisor=_bloquear_emisor,
+            invocar_emisor=lambda _lote_id: None,
+        )
+
     def fabrica_pey(cred: dict) -> ClientePey:
+        if cfg.staging_solo_lectura:
+            raise d.ErrorPolitica("pey bloqueado en staging solo lectura.", codigo="staging_solo_lectura", status=403)
         return ClientePey(cred["api_key"], cfg.pey_base_url, cred.get("bank_account_id"))
 
     def fabrica_emisor(tienda: dict):
+        if cfg.staging_solo_lectura:
+            raise d.ErrorPolitica("Emisor bloqueado en staging solo lectura.", codigo="staging_solo_lectura", status=403)
         tok = tienda.get("access_token")
         if not tok:
-            sec_tok = secretos.token_shopify(tienda["tienda"]) or {}
+            sec_tok = secretos.token_shopify(tienda["tienda"], forzar_lectura=True) or {}
             if token_requiere_renovacion(sec_tok) and sec_tok.get("refresh_token"):
                 cid = str(sec_tok.get("client_id") or "")
                 sec_app = secretos.apps_shopify().get(cid) or ""
@@ -56,7 +85,7 @@ def construir_contexto() -> Contexto:
                         expires_at=ahora_ts + exp_in if exp_in > 0 else 0,
                         refresh_token_expires_at=ahora_ts + ref_in if ref_in > 0 else 0,
                     )
-                    sec_tok = secretos.token_shopify(tienda["tienda"]) or {}
+                    sec_tok = secretos.token_shopify(tienda["tienda"], forzar_lectura=True) or {}
             tok = sec_tok.get("access_token") or ""
         admin = AdminGraphQL(tienda["tienda"], tok, cfg.shopify_api_version)
         return crear_emisor(

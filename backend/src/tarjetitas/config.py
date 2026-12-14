@@ -69,16 +69,17 @@ class Config:
     qr_habilitado: bool = False
     plan_b_habilitado: bool = False
     # Recuperación y confidencialidad
-    lease_emision_segundos: int = 120
+    lease_emision_segundos: int = 360
     max_intentos_tarjeta: int = 5
     vigencia_enlace_dias: int = 30
+    vigencia_cotizacion_segundos: int = 900
     exportar_codigos_csv: bool = False
 
     @staticmethod
     def desde_entorno() -> "Config":
         entorno = os.environ.get("ENTORNO", os.environ.get("TARJETITAS_ENTORNO", "simulacion")).strip().lower()
         if entorno not in ENTORNOS_VALIDOS:
-            entorno = "simulacion"
+            raise ValueError(f"ENTORNO inválido: {entorno!r}; valores permitidos: {ENTORNOS_VALIDOS}")
         staging_defecto = entorno == "staging"
         return Config(
             entorno=entorno,
@@ -109,8 +110,9 @@ class Config:
             modo_vender_habilitado=_bool("MODO_VENDER_HABILITADO", False),
             qr_habilitado=_bool("QR_HABILITADO", False),
             plan_b_habilitado=_bool("PLAN_B_HABILITADO", False),
-            lease_emision_segundos=_int("LEASE_EMISION_SEGUNDOS", 120),
+            lease_emision_segundos=_int("LEASE_EMISION_SEGUNDOS", 360),
             max_intentos_tarjeta=_int("MAX_INTENTOS_TARJETA", 5),
             vigencia_enlace_dias=_int("VIGENCIA_ENLACE_DIAS", 30),
+            vigencia_cotizacion_segundos=_int("VIGENCIA_COTIZACION_SEGUNDOS", 900),
             exportar_codigos_csv=_bool("EXPORTAR_CODIGOS_CSV", False),
         )
