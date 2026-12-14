@@ -362,7 +362,12 @@
           const simEl = $("simulador-codi");
           if (simEl) simEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
         } else {
-          aviso("Solicitud CoDi push enviada al celular. Acéptala en tu aplicación bancaria.", "info");
+          aviso(
+            r.cobro && r.cobro.metodo === "qr"
+              ? "Código QR CoDi listo. Escanéalo con la app de tu banco para pagar."
+              : "Solicitud CoDi push enviada al celular. Acéptala en tu aplicación bancaria.",
+            "info",
+          );
         }
       }
     } catch (e) {
@@ -1393,6 +1398,10 @@
 
   async function cargarEstado() {
     estadoServidor = await apiPanel("/estado");
+    const etiquetaTel = $("telefono-label");
+    if (etiquetaTel && !ES_DEMO && estadoServidor.qr_habilitado) {
+      etiquetaTel.textContent = "Celular para CoDi (opcional: déjalo vacío para pagar con QR)";
+    }
     const t = estadoServidor.tienda || {};
     const nombre = t.nombre || (ES_DEMO ? "Café Nube" : t.tienda || "Tu tienda");
     const color = t.color || "#C84B31";
@@ -1773,6 +1782,21 @@
   /* ------------------------------------------------------------------------
      Detalle del lote (estado, acciones contextuales, tabla y panel lateral)
      ------------------------------------------------------------------------ */
+  // Cobro por QR CoDi: el servidor entrega un SVG que solo contiene rectángulos.
+  function pintarQrCodi(lote) {
+    const caja = $("codi-qr");
+    const texto = $("codi-real-texto");
+    if (!caja) return;
+    const conQr = Boolean(lote && lote.metodo === "qr" && lote.qr_svg);
+    caja.classList.toggle("oculto", !conQr);
+    caja.innerHTML = conQr ? lote.qr_svg : "";
+    if (texto) {
+      texto.textContent = conQr
+        ? `Escanea este código con la app de tu banco (CoDi) para pagar ${mxn(lote.monto_cobro)}. Al confirmarse, las tarjetas se crearán automáticamente en Shopify.`
+        : "Revisa la notificación push en tu aplicación bancaria para aprobar el cobro. Al confirmarse, las tarjetas se crearán automáticamente en Shopify.";
+    }
+  }
+
   async function abrirLote(loteId, seguir = false) {
     loteAbierto = loteId;
     detenerSondeo();
@@ -1812,6 +1836,7 @@
 
       if (!ES_DEMO) {
         if ($("codi-real-estado")) $("codi-real-estado").classList.toggle("oculto", !esperandoPago);
+        pintarQrCodi(esperandoPago ? l : null);
         if ($("banner-verificado")) {
           $("banner-verificado").classList.toggle("oculto", !emitido);
           if (emitido) {
