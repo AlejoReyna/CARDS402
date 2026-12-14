@@ -150,6 +150,24 @@ def _instalar(ctx, tienda: str, client_id: str, token_sesion: str) -> dict:
     return ctx.repo.tienda(tienda)
 
 
+def _rechazar_operador(ctx, sesion: SesionShopify, mensaje: str) -> None:
+    if (
+        sesion.operador_sub
+        and not ctx.cfg.staging_solo_lectura
+        and hasattr(ctx.repo, "registrar_solicitud_operador")
+    ):
+        sol = ctx.repo.registrar_solicitud_operador(sesion.tienda, sesion.operador_sub, sesion.client_id)
+        cod = sol["codigo_solicitud"]
+        raise d.ErrorPolitica(
+            f"{mensaje} Código de solicitud: {cod} (ID {sesion.operador_sub}). "
+            "Pide a soporte de Tarjetitas aprobar tu acceso y recarga la app.",
+            codigo="operador_no_autorizado",
+            status=403,
+            extra={"solicitud_codigo": cod},
+        )
+    raise d.ErrorPolitica(mensaje, codigo="operador_no_autorizado", status=403)
+
+
 def autenticar(ctx, evento: dict, *, metodo: str = "", ruta: str = "") -> tuple[dict, SesionShopify]:
     auth = encabezados(evento).get("authorization", "")
     if not auth.lower().startswith("bearer "):
@@ -157,33 +175,53 @@ def autenticar(ctx, evento: dict, *, metodo: str = "", ruta: str = "") -> tuple[
     token = auth[7:].strip()
     sesion = verificar_sesion_detallada(token, ctx.secretos.apps_shopify())
 
-    if ctx.cfg.tiendas_autorizadas and sesion.tienda not in ctx.cfg.tiendas_autorizadas:
-        raise d.ErrorPolitica(
-            f"La tienda {sesion.tienda} no está autorizada en este entorno.",
-            codigo="tienda_no_autorizada",
-            status=403,
-        )
+    comercio = ctx.repo.comercio(sesion.tienda) if hasattr(ctx.repo, "comercio") else None
+    if comercio is not None:
+        if comercio.get("estado") != "activo":
+            raise d.ErrorPolitica(
+                f"La tienda {sesion.tienda} no está activa en este entorno.",
+                codigo="tienda_no_autorizada",
+                status=403,
+            )
+        app_esperada = str(comercio.get("client_id") or "").strip()
+        if app_esperada and sesion.client_id != app_esperada:
+            raise d.ErrorPolitica(
+                f"La app ({sesion.client_id}) no está autorizada para el comercio {sesion.tienda}.",
+                codigo="app_no_autorizada",
+                status=403,
+            )
+        ops = tuple(str(o) for o in (comercio.get("operadores") or ()) if str(o).strip())
+        if ops:
+            if not sesion.operador_sub or sesion.operador_sub not in ops:
+                _rechazar_operador(ctx, sesion, "El operador autenticado no está autorizado para operar esta tienda.")
+        elif ctx.cfg.entorno == "produccion":
+            if not ctx.cfg.operacion_real_habilitada and metodo == "POST" and ruta == "/api/lotes":
+                raise d.ErrorPolitica(
+                    "La operación real está deshabilitada por defecto en este entorno.",
+                    codigo="operacion_real_deshabilitada",
+                    status=403,
+                )
+            _rechazar_operador(ctx, sesion, "No hay operadores autorizados configurados para esta tienda.")
+    else:
+        if ctx.cfg.tiendas_autorizadas and sesion.tienda not in ctx.cfg.tiendas_autorizadas:
+            raise d.ErrorPolitica(
+                f"La tienda {sesion.tienda} no está autorizada en este entorno.",
+                codigo="tienda_no_autorizada",
+                status=403,
+            )
 
-    # Política de operador ANTES de efectos de instalación (preserva staging de solo lectura)
-    if ctx.cfg.operadores_autorizados:
-        if not sesion.operador_sub or sesion.operador_sub not in ctx.cfg.operadores_autorizados:
-            raise d.ErrorPolitica(
-                "El operador autenticado no está autorizado para operar este entorno.",
-                codigo="operador_no_autorizado",
-                status=403,
-            )
-    elif ctx.cfg.entorno == "produccion":
-        if not ctx.cfg.operacion_real_habilitada and metodo == "POST" and ruta == "/api/lotes":
-            raise d.ErrorPolitica(
-                "La operación real está deshabilitada por defecto en este entorno.",
-                codigo="operacion_real_deshabilitada",
-                status=403,
-            )
-        raise d.ErrorPolitica(
-            "No hay operadores autorizados configurados para este entorno productivo.",
-            codigo="operador_no_autorizado",
-            status=403,
-        )
+        # Política de operador ANTES de efectos de instalación (preserva staging de solo lectura)
+        if ctx.cfg.operadores_autorizados:
+            if not sesion.operador_sub or sesion.operador_sub not in ctx.cfg.operadores_autorizados:
+                _rechazar_operador(ctx, sesion, "El operador autenticado no está autorizado para operar este entorno.")
+        elif ctx.cfg.entorno == "produccion":
+            if not ctx.cfg.operacion_real_habilitada and metodo == "POST" and ruta == "/api/lotes":
+                raise d.ErrorPolitica(
+                    "La operación real está deshabilitada por defecto en este entorno.",
+                    codigo="operacion_real_deshabilitada",
+                    status=403,
+                )
+            _rechazar_operador(ctx, sesion, "No hay operadores autorizados configurados para este entorno productivo.")
 
     registro = ctx.repo.tienda(sesion.tienda)
     tok_sec = ctx.secretos.token_shopify(sesion.tienda)
@@ -199,15 +237,27 @@ def autenticar(ctx, evento: dict, *, metodo: str = "", ruta: str = "") -> tuple[
     return registro, sesion
 
 
-def _csp_frame_ancestors(ctx, evento: dict) -> str:
+def _csp_frame_ancestors(ctx, evento: dict, *, client_id: str = "") -> str:
     shop = query_params(evento).get("shop", "").strip().lower()
     if shop and DOMINIO_TIENDA.match(shop):
+        comercio = ctx.repo.comercio(shop) if hasattr(ctx.repo, "comercio") else None
+        if comercio is not None:
+            app_ok = not comercio.get("client_id") or not client_id or comercio.get("client_id") == client_id
+            if comercio.get("estado") == "activo" and app_ok:
+                return f"frame-ancestors https://admin.shopify.com https://{shop};"
+            return "frame-ancestors https://admin.shopify.com;"
         if not ctx.cfg.tiendas_autorizadas or shop in ctx.cfg.tiendas_autorizadas:
             return f"frame-ancestors https://admin.shopify.com https://{shop};"
-    if ctx.cfg.tiendas_autorizadas:
-        autorizadas = " ".join(f"https://{t}" for t in ctx.cfg.tiendas_autorizadas if DOMINIO_TIENDA.match(t))
-        if autorizadas:
-            return f"frame-ancestors https://admin.shopify.com {autorizadas};"
+    dominios = [t for t in ctx.cfg.tiendas_autorizadas if DOMINIO_TIENDA.match(t)]
+    if hasattr(ctx.repo, "listar_comercios"):
+        for c in ctx.repo.listar_comercios():
+            dom = str(c.get("tienda") or "").strip().lower()
+            app_ok = not c.get("client_id") or not client_id or c.get("client_id") == client_id
+            if c.get("estado") == "activo" and app_ok and DOMINIO_TIENDA.match(dom) and dom not in dominios:
+                dominios.append(dom)
+    if dominios:
+        autorizadas = " ".join(f"https://{t}" for t in dominios)
+        return f"frame-ancestors https://admin.shopify.com {autorizadas};"
     return "frame-ancestors https://admin.shopify.com https://*.myshopify.com;"
 
 
@@ -422,7 +472,7 @@ def handler(evento, _contexto=None):
             return html_resp(404, "App desconocida")
         pagina = _leer_panel_html().replace("__API_KEY__", html.escape(client_id, quote=True))
         return html_resp(200, pagina, {
-            "Content-Security-Policy": _csp_frame_ancestors(ctx, evento),
+            "Content-Security-Policy": _csp_frame_ancestors(ctx, evento, client_id=client_id),
             "X-Robots-Tag": "noindex, nofollow",
         })
 
@@ -434,7 +484,10 @@ def handler(evento, _contexto=None):
     except TokenInvalido as exc:
         return json_resp(401, {"error": str(exc)})
     except d.ErrorPolitica as exc:
-        return json_resp(exc.status, {"error": str(exc), "codigo": exc.codigo})
+        cuerpo_err = {"error": str(exc), "codigo": exc.codigo}
+        if getattr(exc, "extra", None):
+            cuerpo_err.update(exc.extra)
+        return json_resp(exc.status, cuerpo_err)
     except ErrorShopifyAuth as exc:
         log.warning({"evento": "shopify_auth_fallo", "error": str(exc)})
         return json_resp(401, {"error": "Sesión de Shopify vencida o revocada. Vuelve a abrir la app."})
@@ -450,7 +503,10 @@ def handler(evento, _contexto=None):
     except d.ErrorConflicto as exc:
         return json_resp(409, {"error": str(exc), "codigo": "conflicto_idempotencia"})
     except d.ErrorPolitica as exc:
-        return json_resp(exc.status, {"error": str(exc), "codigo": exc.codigo})
+        cuerpo_err = {"error": str(exc), "codigo": exc.codigo}
+        if getattr(exc, "extra", None):
+            cuerpo_err.update(exc.extra)
+        return json_resp(exc.status, cuerpo_err)
     except Exception as exc:  # noqa: BLE001
         log.exception({"evento": "error_api", "ruta": ruta})
         nombre = type(exc).__name__
@@ -484,6 +540,8 @@ def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
     nombre_tienda = tienda["tienda"]
     if metodo == "GET" and ruta == "/api/estado":
         acum = ctx.repo.tope_acumulado(nombre_tienda)
+        topes = s.topes_efectivos(ctx, nombre_tienda)
+        comercio = ctx.repo.comercio(nombre_tienda) if hasattr(ctx.repo, "comercio") else None
         payload = {
             "tienda": _vista_tienda(tienda),
             "entorno": ctx.cfg.entorno,
@@ -493,12 +551,23 @@ def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
             "tarifa_por_tarjeta": ctx.cfg.tarifa_centavos,
             "max_tarjetas": ctx.cfg.max_tarjetas,
             "topes": {
-                "tarjeta": ctx.cfg.tope_tarjeta_centavos,
-                "lote": ctx.cfg.tope_lote_centavos,
-                "acumulado": ctx.cfg.tope_acumulado_centavos,
+                "tarjeta": topes["tarjeta"],
+                "lote": topes["lote"],
+                "acumulado": topes["acumulado"],
                 "usado": acum,
-                "disponible": max(0, ctx.cfg.tope_acumulado_centavos - acum),
+                "disponible": max(0, topes["acumulado"] - acum),
             },
+            "cobro_habilitado": bool(
+                ctx.cfg.operacion_real_habilitada
+                and ctx.cfg.cobro_real_habilitado
+                and (comercio.get("cobro_habilitado") if comercio is not None else True)
+            ),
+            "emision_habilitada": bool(
+                ctx.cfg.operacion_real_habilitada
+                and ctx.cfg.emision_real_habilitada
+                and (comercio.get("emision_habilitada") if comercio is not None else True)
+            ),
+            "comercio_registrado": comercio is not None,
             "modo_vender_habilitado": ctx.cfg.modo_vender_habilitado,
             "qr_habilitado": ctx.cfg.qr_habilitado,
             "emisor": ctx.cfg.emisor,

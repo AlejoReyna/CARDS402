@@ -6,6 +6,7 @@ import copy
 from .. import diseno as dmod
 from ..handlers.comun import contexto
 from ..servidor_local import DEMO_TIENDA
+from ..shopify import DOMINIO_TIENDA
 from .almacen import TiendaNoAutorizada
 
 
@@ -22,7 +23,7 @@ class AlmacenAws:
 
     def verificar_tienda(self, tienda: str) -> str:
         nombre = str(tienda or "").strip().lower()
-        if not nombre.endswith(".myshopify.com"):
+        if not DOMINIO_TIENDA.match(nombre):
             raise TiendaNoAutorizada("Indica una tienda válida (*.myshopify.com).")
         autorizadas = tuple(t.strip().lower() for t in self._ctx.cfg.tiendas_autorizadas if t.strip())
         if self.modo_demo():
@@ -31,8 +32,15 @@ class AlmacenAws:
                     f"En simulación AWS solo está autorizada {DEMO_TIENDA} para el MCP."
                 )
             return nombre
+        comercio = self.repo.comercio(nombre) if hasattr(self.repo, "comercio") else None
+        if comercio is not None:
+            if comercio.get("estado") != "activo":
+                raise TiendaNoAutorizada(f"El comercio {nombre} no está activo en este entorno.")
+            return nombre
         if autorizadas and nombre not in autorizadas:
             raise TiendaNoAutorizada("La tienda no está autorizada en este entorno.")
+        if self._ctx.cfg.entorno == "produccion" and not autorizadas:
+            raise TiendaNoAutorizada("La tienda no está registrada ni autorizada en este entorno.")
         return nombre
 
     def marca_guardada(self, tienda: str) -> dict:

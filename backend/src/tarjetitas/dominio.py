@@ -40,10 +40,12 @@ class ErrorConflicto(Exception):
 class ErrorPolitica(Exception):
     """Operación bloqueada por política de entorno, permisos, topes o apagado."""
 
-    def __init__(self, mensaje: str, codigo: str = "politica_bloqueada", status: int = 403):
+    def __init__(self, mensaje: str, codigo: str = "politica_bloqueada", status: int = 403,
+                 extra: dict | None = None):
         super().__init__(mensaje)
         self.codigo = codigo
         self.status = status
+        self.extra = dict(extra or {})
 
 
 def pesos_a_centavos(texto: str | int) -> int:

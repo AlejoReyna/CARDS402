@@ -85,6 +85,7 @@
       const err = new Error(datos.error || `Error HTTP ${r.status}`);
       err.status = r.status;
       err.codigo = datos.codigo;
+      err.solicitudCodigo = datos.solicitud_codigo || null;
       throw err;
     }
     return datos;
@@ -1743,6 +1744,10 @@
       await abrirLote(loteId, false);
     } catch (e) {
       aviso(e.message, "critical");
+      if (e.status === 403) {
+        if ($("btn-previa")) $("btn-previa").disabled = true;
+        if ($("btn-cobrar")) $("btn-cobrar").disabled = true;
+      }
     }
   }
 
@@ -2161,6 +2166,10 @@
       }
     } catch (e) {
       aviso(e.message, "critical");
+      if (e.status === 403) {
+        if ($("btn-previa")) $("btn-previa").disabled = true;
+        if ($("btn-cobrar")) $("btn-cobrar").disabled = true;
+      }
     }
   }
 

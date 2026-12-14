@@ -19,23 +19,29 @@ class RepoPuente:
 
     def __init__(self, cliente: ClientePuente) -> None:
         self._cliente = cliente
-        self._cache_tienda: dict | None = None
+        self._cache_tiendas: dict[str, dict] = {}
+        self._tienda_activa = cliente.tienda
 
-    def _registro_tienda(self) -> dict:
-        if self._cache_tienda is None:
-            self._cache_tienda = self._cliente.marca_tienda()
-        return self._cache_tienda
+    def _registro_tienda(self, nombre: str) -> dict:
+        if nombre not in self._cache_tiendas:
+            self._cache_tiendas[nombre] = self._cliente.marca_tienda(nombre)
+        return self._cache_tiendas[nombre]
 
     def tienda(self, nombre: str) -> dict | None:
-        if str(nombre or "").strip().lower() != self._cliente.tienda:
+        dom = str(nombre or "").strip().lower()
+        if dom not in self._cliente.tiendas:
             return None
-        return self._registro_tienda()
+        self._tienda_activa = dom
+        return self._registro_tienda(dom)
 
-    def activo(self, activo_id: str) -> dict | None:
-        return self._cliente.activo(activo_id)
+    def activo(self, activo_id: str, tienda: str | None = None) -> dict | None:
+        return self._cliente.activo(activo_id, tienda or self._tienda_activa)
 
-    def invalidar_cache(self) -> None:
-        self._cache_tienda = None
+    def invalidar_cache(self, tienda: str | None = None) -> None:
+        if tienda:
+            self._cache_tiendas.pop(str(tienda).strip().lower(), None)
+        else:
+            self._cache_tiendas.clear()
 
 
 class TiendaNoAutorizada(PermissionError):
@@ -164,33 +170,34 @@ class AlmacenPuente:
 
     def verificar_tienda(self, tienda: str) -> str:
         nombre = str(tienda or "").strip().lower()
-        if nombre != self._cfg.tienda:
+        permitidas = self._cfg.tiendas_permitidas
+        if nombre not in permitidas:
             raise TiendaNoAutorizada(
-                f"Con el puente de staging activo solo está autorizada {self._cfg.tienda}."
+                f"Con el puente de staging activo solo está autorizada {', '.join(permitidas)}."
             )
         return nombre
 
     def marca_guardada(self, tienda: str) -> dict:
-        self.verificar_tienda(tienda)
-        return dmod.diseno_desde_tienda(self.repo.tienda(tienda) or {"tienda": tienda})
+        t = self.verificar_tienda(tienda)
+        return dmod.diseno_desde_tienda(self.repo.tienda(t) or {"tienda": t})
 
     def borrador_lote(self, tienda: str) -> dict | None:
-        self.verificar_tienda(tienda)
-        return self._cliente.borrador()
+        t = self.verificar_tienda(tienda)
+        return self._cliente.borrador(t)
 
     def guardar_borrador_lote(self, tienda: str, diseno: dict) -> dict:
-        self.verificar_tienda(tienda)
-        guardado = self._cliente.guardar_borrador(diseno)
-        self.repo.invalidar_cache()
+        t = self.verificar_tienda(tienda)
+        guardado = self._cliente.guardar_borrador(diseno, t)
+        self.repo.invalidar_cache(t)
         return copy.deepcopy(guardado)
 
     def activo_de_tienda(self, tienda: str, activo_id: str) -> dict | None:
-        self.verificar_tienda(tienda)
-        return self._cliente.activo(activo_id)
+        t = self.verificar_tienda(tienda)
+        return self._cliente.activo(activo_id, t)
 
     def guardar_activo_fondo(self, tienda: str, datos: bytes, content_type: str, ancho: int, alto: int) -> str:
-        self.verificar_tienda(tienda)
-        return self._cliente.guardar_activo("fondo", datos, content_type, ancho, alto)
+        t = self.verificar_tienda(tienda)
+        return self._cliente.guardar_activo("fondo", datos, content_type, ancho, alto, tienda=t)
 
     def crear_lote_ficticio_para_pruebas(self, tienda: str, diseno: dict) -> str:
         raise RuntimeError("Lotes ficticios no disponibles con el puente de staging")

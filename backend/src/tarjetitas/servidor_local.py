@@ -53,6 +53,8 @@ class RepoMemoria:
     def __init__(self):
         self._lock = threading.RLock()
         self._tiendas: dict[str, dict] = {}
+        self._comercios: dict[str, dict] = {}
+        self._solicitudes_op: dict[str, dict[str, dict]] = {}
         self._topes: dict[str, int] = {}
         self._idem: dict[str, dict] = {}
         self._lotes: dict[str, dict] = {}
@@ -71,6 +73,123 @@ class RepoMemoria:
         with self._lock:
             t = self._tiendas.get(tienda)
             return copy.deepcopy(t) if t else None
+
+    def comercio(self, tienda: str, *, consistente: bool = False) -> dict | None:
+        nombre = str(tienda or "").strip().lower()
+        if not nombre:
+            return None
+        with self._lock:
+            c = self._comercios.get(nombre)
+            return copy.deepcopy(c) if c else None
+
+    def guardar_comercio(self, registro: dict) -> dict:
+        nombre_tienda = str(registro["tienda"]).strip().lower()
+        ahora = ahora_iso()
+        operadores = list(dict.fromkeys(
+            str(op).strip() for op in (registro.get("operadores") or []) if str(op).strip()
+        ))
+        topes_in = registro.get("topes") or {}
+        topes = {
+            k: int(topes_in[k])
+            for k in ("tarjeta", "lote", "acumulado")
+            if topes_in.get(k) is not None
+        }
+        with self._lock:
+            prev = self._comercios.get(nombre_tienda, {})
+            item = {
+                "tienda": nombre_tienda,
+                "client_id": str(registro.get("client_id") or "").strip(),
+                "nombre": str(registro.get("nombre") or nombre_tienda).strip(),
+                "estado": str(registro.get("estado") or "activo").strip().lower(),
+                "operadores": operadores,
+                "topes": topes,
+                "cobro_habilitado": bool(registro.get("cobro_habilitado", False)),
+                "emision_habilitada": bool(registro.get("emision_habilitada", False)),
+                "creado": str(registro.get("creado") or prev.get("creado") or ahora),
+                "actualizado": ahora,
+            }
+            self._comercios[nombre_tienda] = copy.deepcopy(item)
+            return copy.deepcopy(item)
+
+    def listar_comercios(self, limite: int = 200) -> list[dict]:
+        with self._lock:
+            lista = [copy.deepcopy(v) for v in self._comercios.values()]
+            lista.sort(key=lambda x: str(x.get("tienda") or ""))
+            return lista[:limite]
+
+    def registrar_solicitud_operador(
+        self,
+        tienda: str,
+        sub: str,
+        client_id: str = "",
+        *,
+        ahora_ts: int | None = None,
+    ) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        ahora = ahora_iso()
+        ahora_num = int(time.time()) if ahora_ts is None else int(ahora_ts)
+        ttl_val = ahora_num + 7 * 86400
+        with self._lock:
+            por_tienda = self._solicitudes_op.setdefault(nombre_tienda, {})
+            prev = por_tienda.get(op_sub) or {}
+            reg = {
+                "tienda": nombre_tienda,
+                "sub": op_sub,
+                "client_id": str(client_id or "").strip(),
+                "codigo_solicitud": prev.get("codigo_solicitud") or f"OP-{secrets.token_hex(3).upper()}",
+                "creado": prev.get("creado") or ahora,
+                "ultimo_intento": ahora,
+                "intentos": int(prev.get("intentos") or 0) + 1,
+                "ttl": ttl_val,
+            }
+            por_tienda[op_sub] = reg
+            return copy.deepcopy(reg)
+
+    def solicitudes_operador(self, tienda: str, *, ahora_ts: int | None = None) -> list[dict]:
+        nombre_tienda = str(tienda or "").strip().lower()
+        ahora_num = int(time.time()) if ahora_ts is None else int(ahora_ts)
+        with self._lock:
+            por_tienda = self._solicitudes_op.get(nombre_tienda, {})
+            salida = []
+            for it in por_tienda.values():
+                ttl_val = int(it.get("ttl") or 0)
+                if ttl_val and ttl_val < ahora_num:
+                    continue
+                salida.append(copy.deepcopy(it))
+            salida.sort(key=lambda x: str(x.get("ultimo_intento") or ""), reverse=True)
+            return salida
+
+    def eliminar_solicitud_operador(self, tienda: str, sub: str) -> None:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        with self._lock:
+            por_tienda = self._solicitudes_op.get(nombre_tienda)
+            if por_tienda:
+                por_tienda.pop(op_sub, None)
+
+    def agregar_operador_comercio(self, tienda: str, sub: str) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        with self._lock:
+            actual = self._comercios.get(nombre_tienda)
+            if not actual:
+                raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.")
+            actual["operadores"] = list(dict.fromkeys([*(actual.get("operadores") or []), op_sub]))
+            actual["actualizado"] = ahora_iso()
+            self.eliminar_solicitud_operador(nombre_tienda, op_sub)
+            return copy.deepcopy(actual)
+
+    def quitar_operador_comercio(self, tienda: str, sub: str) -> dict:
+        nombre_tienda = str(tienda or "").strip().lower()
+        op_sub = str(sub or "").strip()
+        with self._lock:
+            actual = self._comercios.get(nombre_tienda)
+            if not actual:
+                raise EstadoInvalido(f"El comercio {nombre_tienda} no está dado de alta.")
+            actual["operadores"] = [str(o) for o in (actual.get("operadores") or []) if str(o) != op_sub]
+            actual["actualizado"] = ahora_iso()
+            return copy.deepcopy(actual)
 
     def guardar_instalacion(self, tienda: str, client_id: str, info: dict) -> None:
         with self._lock:
@@ -854,7 +973,7 @@ def crear_app_wsgi_o_handler(
             from .mcp_disenador.puente import despachar_puente_staging
 
             respuesta_puente = despachar_puente_staging(
-                staging_ctx, metodo, ruta, cuerpo, headers, cliente_ip,
+                staging_ctx, metodo, ruta, cuerpo, headers, cliente_ip, qs=qs,
             )
             if respuesta_puente is not None:
                 return respuesta_puente

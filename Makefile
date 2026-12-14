@@ -2,7 +2,12 @@ PYTHON := $(shell if [ -x backend/.venv/bin/python ]; then echo backend/.venv/bi
 DEMO_PORT ?= 8765
 MONETTA_CONFIRM ?=
 
-.PHONY: help setup test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion monetta-plan monetta-test monetta-connect monetta-stop
+ENTORNO ?= produccion
+REGION ?= us-east-2
+COBRO ?= 0
+EMISION ?= 0
+
+.PHONY: help setup test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
 
 help:
 	@echo "Comandos disponibles en Tarjetitas:"
@@ -16,6 +21,10 @@ help:
 	@echo "  make monetta-test    Ensaya el conector de staging con adaptadores simulados y red bloqueada"
 	@echo "  make monetta-connect Conecta exclusivamente monetta-staging.myshopify.com (requiere activación explícita)"
 	@echo "  make monetta-stop    Detiene el servidor local de staging y el túnel temporal"
+	@echo "  make comercio-alta   Alta asistida de un comercio en DynamoDB (TIENDA=... CLIENT_ID=...)"
+	@echo "  make comercio-aprobar-operador  Aprueba operador sin DevTools (TIENDA=... [CODIGO=...|SUB=...])"
+	@echo "  make comercio-solicitudes       Lista solicitudes pendientes de operador (TIENDA=...)"
+	@echo "  make comercio-listar            Lista comercios registrados en DynamoDB"
 
 setup:
 	@if [ ! -x backend/.venv/bin/python ]; then \
@@ -62,6 +71,41 @@ deploy-produccion-instalacion: bundle-mcp-lambda
 		-c tiendas_autorizadas="$(TIENDAS_AUTORIZADAS)" \
 		-c operadores_autorizados="$(OPERADORES_AUTORIZADOS)" \
 		-c mcp_http_token="$(MCP_HTTP_TOKEN)" --require-approval never
+
+comercio-alta: setup
+	@test -n "$(TIENDA)" || (echo "Define TIENDA=su-tienda.myshopify.com"; exit 1)
+	@test -n "$(CLIENT_ID)" || (echo "Define CLIENT_ID=<client_id de la app>"; exit 1)
+	@$(PYTHON) scripts/comercios.py alta \
+		--entorno "$(ENTORNO)" \
+		--region "$(REGION)" \
+		--tienda "$(TIENDA)" \
+		--client-id "$(CLIENT_ID)" \
+		--cobro "$(COBRO)" \
+		--emision "$(EMISION)" \
+		$(if $(NOMBRE),--nombre "$(NOMBRE)",) \
+		$(if $(OPERADORES),--operador "$(OPERADORES)",) \
+		$(if $(TOPE_TARJETA),--tope-tarjeta "$(TOPE_TARJETA)",) \
+		$(if $(TOPE_LOTE),--tope-lote "$(TOPE_LOTE)",) \
+		$(if $(TOPE_ACUMULADO),--tope-acumulado "$(TOPE_ACUMULADO)",)
+
+comercio-aprobar-operador: setup
+	@test -n "$(TIENDA)" || (echo "Define TIENDA=su-tienda.myshopify.com"; exit 1)
+	@$(PYTHON) scripts/comercios.py aprobar-operador \
+		--entorno "$(ENTORNO)" \
+		--region "$(REGION)" \
+		--tienda "$(TIENDA)" \
+		$(if $(SUB),--sub "$(SUB)",) \
+		$(if $(CODIGO),--codigo "$(CODIGO)",)
+
+comercio-solicitudes: setup
+	@test -n "$(TIENDA)" || (echo "Define TIENDA=su-tienda.myshopify.com"; exit 1)
+	@$(PYTHON) scripts/comercios.py solicitudes \
+		--entorno "$(ENTORNO)" \
+		--region "$(REGION)" \
+		--tienda "$(TIENDA)"
+
+comercio-listar: setup
+	@$(PYTHON) scripts/comercios.py listar --entorno "$(ENTORNO)" --region "$(REGION)"
 
 test: setup
 	@echo "==> 1/4 pytest (backend + Playwright C1/C2)"
