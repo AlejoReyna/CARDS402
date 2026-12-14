@@ -11,6 +11,7 @@
   const TXT = window.TARJETITAS_TEXTOS || {};
   const ES_DEMO = CFG.mode === "demo";
   const STORAGE_KEY = `tt_lote_activo_${CFG.mode}`;
+  const STORAGE_IDEM_KEY = `tt_idem_pendiente_${CFG.mode}`;
 
   const $ = (id) => document.getElementById(id);
   const mxn = (c) => "$" + (Number(c || 0) / 100).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -39,11 +40,13 @@
   let loteActualDetalle = null;
   let tarjetaSeleccionadaIdx = 0;
   let tabAsideActual = "wa"; // "wa" | "correo" | "tarjeta" | "csv"
-  let csvCache = { loteId: null, texto: "" };
+  let csvCache = { clave: "", texto: "" };
   let sondeoTimer = null;
   let sondeoIntentos = 0;
   let seqDetalle = 0;
-  let idempotencyKeyActual = generarIdempotencyKey();
+  let vistaPreviaSeq = 0;
+  let cotizacionRevisada = null;
+  let idempotencyKeyActual = sessionStorage.getItem(STORAGE_IDEM_KEY) || generarIdempotencyKey();
   let cobroEnCurso = false;
   let marcaVersion = 0;
 
@@ -197,7 +200,14 @@
   }
 
   function invalidarVistaPrevia() {
+    vistaPreviaSeq += 1;
+    cotizacionRevisada = null;
     idempotencyKeyActual = generarIdempotencyKey();
+    try { sessionStorage.setItem(STORAGE_IDEM_KEY, idempotencyKeyActual); } catch (_e) { /* sin storage */ }
+    const btnPrevia = $("btn-previa");
+    if (btnPrevia) btnPrevia.disabled = false;
+    const resumen = $("resumen");
+    if (resumen) resumen.classList.add("oculto");
     const btnCobrar = $("btn-cobrar");
     if (btnCobrar) {
       btnCobrar.disabled = true;
@@ -211,13 +221,20 @@
   async function vistaPrevia() {
     const { erroresLocales, payload } = datosFormulario();
     if (erroresLocales.length) {
-      $("btn-cobrar").disabled = true;
+      invalidarVistaPrevia();
       aviso("Corrige los errores por fila antes de calcular el reparto y el cobro.", "critical");
       return;
     }
+    const miSeq = ++vistaPreviaSeq;
+    const payloadSnapshot = JSON.parse(JSON.stringify(payload));
+    const idemParaEstaCotizacion = idempotencyKeyActual;
+    cotizacionRevisada = null;
+    $("btn-cobrar").disabled = true;
     $("btn-previa").disabled = true;
     try {
-      const r = await apiPanel("/vista-previa", { method: "POST", body: JSON.stringify(payload) });
+      const r = await apiPanel("/vista-previa", { method: "POST", body: JSON.stringify(payloadSnapshot) });
+      // Descartar respuestas obsoletas si el usuario editó el formulario mientras viajaba la petición
+      if (miSeq !== vistaPreviaSeq) return;
       const repartoTxt = r.reparto.map((g) => g.texto).join(" + ");
       const filasHtml = (r.montos || []).map((montoCents, idx) => {
         const dest = (r.destinatarios && r.destinatarios[idx]) || {};
@@ -268,6 +285,14 @@
         </div>`;
       $("resumen").classList.remove("oculto");
 
+      cotizacionRevisada = {
+        payload: payloadSnapshot,
+        cotizacion_token: r.cotizacion_token || "",
+        idempotencyKey: idemParaEstaCotizacion,
+        cobro: r.cobro,
+      };
+      try { sessionStorage.setItem(STORAGE_IDEM_KEY, idemParaEstaCotizacion); } catch (_e) { /* sin storage */ }
+
       const soloLectura = Boolean(estadoServidor && estadoServidor.staging_solo_lectura);
       const cobroLabel = r.cobro_texto || mxn(r.cobro);
       $("btn-cobrar").textContent = ES_DEMO
@@ -281,20 +306,29 @@
         aviso("");
       }
     } catch (e) {
+      if (miSeq !== vistaPreviaSeq) return;
+      cotizacionRevisada = null;
       $("btn-cobrar").disabled = true;
       aviso(e.message, "critical");
     } finally {
-      $("btn-previa").disabled = false;
+      if (miSeq === vistaPreviaSeq) {
+        $("btn-previa").disabled = false;
+      }
     }
   }
 
   async function cobrar() {
     if (cobroEnCurso) return;
-    const { erroresLocales, payload } = datosFormulario();
-    if (erroresLocales.length) {
-      aviso("Corrige los errores por fila antes de autorizar el cobro.", "critical");
+    if (!cotizacionRevisada) {
+      aviso("El formulario cambió; revisa nuevamente «Ver reparto y tarifa» antes de autorizar el cobro.", "warning");
+      $("btn-cobrar").disabled = true;
       return;
     }
+    const intencion = cotizacionRevisada;
+    const cuerpoEnvio = {
+      ...intencion.payload,
+      cotizacion_token: intencion.cotizacion_token,
+    };
     cobroEnCurso = true;
     const btn = $("btn-cobrar");
     const txtOriginal = btn.textContent;
@@ -307,13 +341,15 @@
       }
       const r = await apiPanel("/lotes", {
         method: "POST",
-        headers: { "Idempotency-Key": idempotencyKeyActual },
-        body: JSON.stringify(payload),
+        headers: { "Idempotency-Key": intencion.idempotencyKey },
+        body: JSON.stringify(cuerpoEnvio),
       });
       if (r.lote && r.lote.lote_id) {
         sessionStorage.setItem(STORAGE_KEY, r.lote.lote_id);
+        // Al registrarse el lote, rotar clave para el próximo lote distinto
+        invalidarVistaPrevia();
         tarjetaSeleccionadaIdx = 0;
-        csvCache = { loteId: null, texto: "" };
+        csvCache = { clave: "", texto: "" };
         await cargarLotes();
         await abrirLote(r.lote.lote_id, !ES_DEMO);
         if (r.lote.estado === "cobro_incierto") {
@@ -327,8 +363,15 @@
         }
       }
     } catch (e) {
-      aviso(e.message, "critical");
-      btn.disabled = false;
+      if (e && e.status === 409 && e.codigo === "conflicto_sesion_demo") {
+        aviso("La sesión de demostración se actualizó en paralelo; pulsa de nuevo para reintentar.", "warning");
+      } else if (e && e.status === 409 && e.codigo === "conflicto_idempotencia") {
+        invalidarVistaPrevia();
+        aviso("La clave de solicitud ya se usó con otra intención; vuelve a revisar «Ver reparto y tarifa».", "warning");
+      } else {
+        aviso(e.message, "critical");
+      }
+      btn.disabled = !cotizacionRevisada;
       btn.textContent = txtOriginal;
     } finally {
       cobroEnCurso = false;
@@ -486,9 +529,9 @@
         $("proof-sub").textContent = dupBloq > 0
           ? `Se bloquearon ${dupBloq} webhook(s) repetido(s) conservando un único cobro y ${simMeta.tarjetas_lote} tarjetas distintas.`
           : `Contadores verificados del lote #${lote.num_ref} (${lote.emision_ms ? `${lote.emision_ms} ms` : "emisión completa"}).`;
-        $("proof-cobros").textContent = String(simMeta.cobros_lote);
-        $("proof-tarjetas").textContent = String(simMeta.tarjetas_lote);
-        $("proof-duplicados").textContent = "0";
+        $("proof-cobros").textContent = String(simMeta.cobros_lote ?? 0);
+        $("proof-tarjetas").textContent = String(simMeta.tarjetas_lote ?? 0);
+        $("proof-duplicados").textContent = String(Math.max(0, Number(simMeta.tarjetas_lote || 0) - Number(lote.n || 0)));
       }
     }
   }
@@ -511,10 +554,13 @@
 
     if (tabAsideActual === "csv") {
       if (labelEl) labelEl.textContent = `Lote #${lote.num_ref}`;
-      if (csvCache.loteId !== lote.lote_id) {
+      const emitCount = tarjetas.filter((x) => x.estado === "emitida").length;
+      const revCount = tarjetas.filter((x) => x.enlace_revocado).length;
+      const claveCsv = `${lote.lote_id}:${lote.estado}:${emitCount}:${revCount}`;
+      if (csvCache.clave !== claveCsv) {
         cont.innerHTML = `<p class="tt-hint">Cargando CSV enmascarado del servidor…</p>`;
         apiPanel(`/lotes/${lote.lote_id}/csv`).then((txt) => {
-          csvCache = { loteId: lote.lote_id, texto: txt };
+          csvCache = { clave: claveCsv, texto: txt };
           renderVistaPreviaLateral();
         }).catch((e) => {
           cont.innerHTML = `<p class="tt-hint" style="color:#8e0b21">${esc(e.message)}</p>`;
@@ -645,7 +691,7 @@
     try {
       const res = await apiPanel(`/lotes/${loteId}/tarjetas/${indice}/revocar`, { method: "POST" });
       aviso(res.aviso || TXT.avisoRevocar, "warning");
-      csvCache = { loteId: null, texto: "" };
+      csvCache = { clave: "", texto: "" };
       await abrirLote(loteId, false);
     } catch (e) {
       aviso(e.message, "critical");
@@ -655,10 +701,15 @@
   async function descargarCsvActual() {
     if (!loteAbierto) return;
     try {
-      const csvTxt = csvCache.loteId === loteAbierto && csvCache.texto
+      const l = loteActualDetalle && loteActualDetalle.lote;
+      const tjs = (loteActualDetalle && loteActualDetalle.tarjetas) || [];
+      const claveCsv = l
+        ? `${l.lote_id}:${l.estado}:${tjs.filter((x) => x.estado === "emitida").length}:${tjs.filter((x) => x.enlace_revocado).length}`
+        : loteAbierto;
+      const csvTxt = csvCache.clave === claveCsv && csvCache.texto
         ? csvCache.texto
         : await apiPanel(`/lotes/${loteAbierto}/csv`);
-      csvCache = { loteId: loteAbierto, texto: csvTxt };
+      csvCache = { clave: claveCsv, texto: csvTxt };
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([csvTxt], { type: "text/csv;charset=utf-8" }));
       a.download = `tarjetitas-${loteAbierto}.csv`;
@@ -711,7 +762,7 @@
         if ($("banner-verificado")) {
           $("banner-verificado").classList.toggle("oculto", !emitido);
           if (emitido) {
-            $("proof-cobros").textContent = "1";
+            $("proof-cobros").textContent = l.pagado ? "1" : "0";
             $("proof-tarjetas").textContent = String(emitidasCount);
           }
         }
@@ -794,9 +845,10 @@
     if (seguir) {
       sondeoTimer = setInterval(() => {
         sondeoIntentos += 1;
-        if (sondeoIntentos > 20) {
+        // 120 × 3s = 360s (6 min, alineado con la expiración oficial de CoDi push)
+        if (sondeoIntentos > 120) {
           detenerSondeo();
-          aviso("Se pausó la actualización automática; usa «Actualizar estado» o «Conciliar cobro».", "warning");
+          aviso("Se pausó la actualización automática tras 6 minutos; usa «Actualizar estado» o «Conciliar cobro».", "warning");
           return;
         }
         pintar().catch((e) => aviso(e.message, "critical"));
@@ -917,10 +969,17 @@
 
     $("btn-reintentar").addEventListener("click", async () => {
       $("btn-reintentar").disabled = true;
+      aviso("Solicitando recuperación únicamente para las tarjetas pendientes (sin volver a cobrar)…", "info");
       try {
+        csvCache = { clave: "", texto: "" };
         await apiPanel(`/lotes/${loteAbierto}/reintentar`, { method: "POST" });
         await abrirLote(loteAbierto, !ES_DEMO);
-        aviso("Recuperación ejecutada solo para tarjetas pendientes con el mismo cobro CoDi.", "success");
+        const estAct = loteActualDetalle && loteActualDetalle.lote && loteActualDetalle.lote.estado;
+        if (estAct === "emitido") {
+          aviso("Recuperación completada: todas las tarjetas emitidas con el mismo cobro CoDi.", "success");
+        } else {
+          aviso("Recuperación solicitada; siguiendo el estado de las tarjetas pendientes.", "info");
+        }
       } catch (e) {
         aviso(e.message, "critical");
       } finally {
@@ -1035,15 +1094,19 @@
         try {
           await apiSim("/reiniciar", { method: "POST" });
           sessionStorage.removeItem(STORAGE_KEY);
+          sessionStorage.removeItem(STORAGE_IDEM_KEY);
           loteAbierto = null;
           loteActualDetalle = null;
-          csvCache = { loteId: null, texto: "" };
+          csvCache = { clave: "", texto: "" };
           $("detalle").classList.add("oculto");
           $("simulador-codi").classList.add("oculto");
           $("banner-verificado").classList.add("oculto");
           $("panel-backend").classList.add("oculto");
           $("resumen").classList.add("oculto");
           $("destinatarios").value = "";
+          if ($("btn-sim-repetir-wh")) $("btn-sim-repetir-wh").disabled = true;
+          if ($("btn-sim-rechazar-esc")) $("btn-sim-rechazar-esc").disabled = true;
+          if ($("btn-sim-monto-malo")) $("btn-sim-monto-malo").disabled = true;
           if ($("chk-fallo-demo")) {
             $("chk-fallo-demo").checked = false;
             $("lbl-fallo-demo").classList.remove("activo");
@@ -1065,6 +1128,10 @@
       const guardado = sessionStorage.getItem(STORAGE_KEY);
       if (guardado) {
         await abrirLote(guardado, false).catch(() => sessionStorage.removeItem(STORAGE_KEY));
+        const est = loteActualDetalle && loteActualDetalle.lote && loteActualDetalle.lote.estado;
+        if (!ES_DEMO && ["pendiente_pago", "cobro_incierto", "pagado", "emitiendo"].includes(est)) {
+          await abrirLote(guardado, true);
+        }
       }
     } catch (e) {
       aviso(e.message, "critical");

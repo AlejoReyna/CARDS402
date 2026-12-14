@@ -71,6 +71,7 @@ class TarjetitasStack(Stack):
             point_in_time_recovery_specification=ddb.PointInTimeRecoverySpecification(
                 point_in_time_recovery_enabled=True
             ),
+            time_to_live_attribute="ttl",
             removal_policy=politica_retencion,
         )
         tabla.add_global_secondary_index(

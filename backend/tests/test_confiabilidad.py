@@ -47,11 +47,30 @@ def test_timeout_pey_marca_cobro_incierto_y_concilia_sin_segundo_push(ctx):
     }, headers={"Idempotency-Key": "timeout-1"})
     assert st2 == 200 and r2["lote"]["lote_id"] == r["lote"]["lote_id"] and len(ctx.pey_falso.cobros) == 1
 
-    # Si luego llega confirmación de transacción (por ejemplo conciliada o webhook tras guardar proveedor_id)
+    # Si luego llega confirmación vía webhook firmado + consulta oficial GET /transaction/{id} (SIN editar proveedor_id a mano)
     lote_id = r["lote"]["lote_id"]
-    ctx.repo.guardar_cobro_del_lote(lote_id, "push", "tx-timeout-real")
+    lote_inc, _ = ctx.repo.lote(lote_id)
+    assert not lote_inc.get("proveedor_id")
+    tx_real = "tx-timeout-real"
+    st_w, w = webhook("tarjetitas", {
+        "type": "codi.pn.payment_received",
+        "amount": 30,
+        "transactionId": tx_real,
+        "numRef": lote_inc["num_ref"],
+        "metadata": {"externalMetadata": {"lote_id": lote_id, "tienda": TIENDA}},
+    }, msg="msg-timeout-conciliar")
+    assert st_w == 200 and w["resultado"] == "pendiente_cotejo"
+
     ctx.pey_falso.modo_error = None
-    ctx.pey_falso.transacciones["tx-timeout-real"] = {"id": "tx-timeout-real", "status": "PAID", "amount": 30}
+    ctx.pey_falso.transacciones[tx_real] = {
+        "id": tx_real,
+        "status": "PAID",
+        "amount": 30,
+        "currency": "MXN",
+        "paymentMethod": "CODI",
+        "payableType": "API_CODI_PN",
+        "metadata": {"externalMetadata": {"lote_id": lote_id, "tienda": TIENDA}, "numRef": lote_inc["num_ref"]},
+    }
     st3, conc = api("POST", f"/api/lotes/{lote_id}/conciliar")
     assert st3 == 200 and conc["resultado"] == "emitir" and conc["estado"] == d.PAGADO
     emitir_pendientes(ctx)
@@ -90,7 +109,7 @@ def test_webhook_temprano_antes_de_guardar_proveedor_id_se_conserva_y_coteja(ctx
     ctx.pey_falso.on_cobrar = enviar_webhook_durante_cobro
     st, r = api("POST", "/api/lotes", {
         "modo": "regalar", "n": 3, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    }, headers={"Idempotency-Key": "wh-temprano-1"})
     assert st == 201 and len(webhook_res) == 1
     # Tras guardar proveedor_id, crear_lote drenó automáticamente el webhook temprano y disparó emisión
     assert r["lote"]["estado"] == d.PAGADO
@@ -103,7 +122,7 @@ def test_webhook_temprano_antes_de_guardar_proveedor_id_se_conserva_y_coteja(ctx
 def test_webhook_tardio_o_erroneo_no_revierte_exito(ctx):
     _, r = api("POST", "/api/lotes", {
         "modo": "regalar", "n": 2, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    }, headers={"Idempotency-Key": "wh-tardio-1"})
     lote, _ = ctx.repo.lote(r["lote"]["lote_id"])
     assert webhook("tarjetitas", pago(lote), msg="ok")[1]["resultado"] == "emitir"
     emitir_pendientes(ctx)
@@ -121,7 +140,7 @@ def test_caida_entre_registrar_pago_e_invocar_emisor_es_recuperable(ctx):
     ctx.invocar_emisor = fallar_invoke
     _, r = api("POST", "/api/lotes", {
         "modo": "regalar", "n": 3, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    }, headers={"Idempotency-Key": "caida-emisor-1"})
     lote_id = r["lote"]["lote_id"]
     lote, _ = ctx.repo.lote(lote_id)
     st, w = webhook("tarjetitas", pago(lote))
@@ -144,7 +163,7 @@ def test_caida_entre_registrar_pago_e_invocar_emisor_es_recuperable(ctx):
 def test_emitiendo_estancado_y_exclusion_concurrente_de_workers(ctx):
     _, r = api("POST", "/api/lotes", {
         "modo": "regalar", "n": 2, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    }, headers={"Idempotency-Key": "estancado-1"})
     lote_id = r["lote"]["lote_id"]
     lote, _ = ctx.repo.lote(lote_id)
     webhook("tarjetitas", pago(lote))
@@ -200,15 +219,22 @@ def test_entornos_piloto_topes_y_apagado_de_emergencia(ctx):
     }, token=token_sesion(sub="999"))
     assert st_op == 403 and rop["codigo"] == "operador_no_autorizado" and len(ctx.pey_falso.cobros) == 0
 
-    # Tope acumulado atómico
+    # Tope acumulado atómico (con cotización revisada y clave de idempotencia)
     ctx.cfg = replace(ctx.cfg, tope_acumulado_centavos=15000, tope_lote_centavos=15000, tope_tarjeta_centavos=15000)
-    st_ok, r_ok = api("POST", "/api/lotes", {
-        "modo": "regalar", "n": 1, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    payload_tope = {"modo": "regalar", "n": 1, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678"}
+    st_vp, vp = api("POST", "/api/vista-previa", payload_tope)
+    assert st_vp == 200 and vp.get("cotizacion_token")
+    st_ok, r_ok = api(
+        "POST", "/api/lotes",
+        {**payload_tope, "cotizacion_token": vp["cotizacion_token"]},
+        headers={"Idempotency-Key": "tope-ok-1"},
+    )
     assert st_ok == 201
-    st_cap, rcap = api("POST", "/api/lotes", {
-        "modo": "regalar", "n": 1, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    st_cap, rcap = api(
+        "POST", "/api/lotes",
+        {**payload_tope, "cotizacion_token": vp["cotizacion_token"]},
+        headers={"Idempotency-Key": "tope-cap-2"},
+    )
     assert st_cap == 400 and rcap["codigo"] == "tope_acumulado_excedido"
 
     # Si se activa apagado de emergencia y llega un pago real ya hecho -> conserva evidencia en REVISION_MANUAL
@@ -223,7 +249,7 @@ def test_entornos_piloto_topes_y_apagado_de_emergencia(ctx):
 def test_revocacion_expiracion_y_desinstalacion_shopify(ctx):
     _, r = api("POST", "/api/lotes", {
         "modo": "regalar", "n": 1, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    }, headers={"Idempotency-Key": "revoc-1"})
     lote_id = r["lote"]["lote_id"]
     lote, _ = ctx.repo.lote(lote_id)
     webhook("tarjetitas", pago(lote))
@@ -260,7 +286,7 @@ def test_revocacion_expiracion_y_desinstalacion_shopify(ctx):
 def test_fallo_intermedio_dynamodb_durante_emision_se_recupera_sin_duplicar(ctx, monkeypatch):
     _, r = api("POST", "/api/lotes", {
         "modo": "regalar", "n": 3, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
-    })
+    }, headers={"Idempotency-Key": "fallo-ddb-1"})
     lote_id = r["lote"]["lote_id"]
     lote, _ = ctx.repo.lote(lote_id)
     webhook("tarjetitas", pago(lote))

@@ -41,6 +41,23 @@ def enlace_correo(correo: str | None, asunto: str, texto: str) -> str:
         {"subject": asunto, "body": texto}, quote_via=urllib.parse.quote)
 
 
+def indices_en_conflicto_gid(tarjetas: list[dict]) -> set[int]:
+    """Devuelve índices de tarjetas con shopify_id duplicado o ausente pese a figurar emitidas."""
+    conteo: dict[str, int] = {}
+    for t in tarjetas:
+        gid = str(t.get("shopify_id") or "").strip()
+        if gid:
+            conteo[gid] = conteo.get(gid, 0) + 1
+    conflictos: set[int] = set()
+    for t in tarjetas:
+        gid = str(t.get("shopify_id") or "").strip()
+        if gid and conteo.get(gid, 0) > 1:
+            conflictos.add(t["indice"])
+        elif t.get("estado") == "emitida" and not t.get("codigo_lo_genera_shopify") and not gid:
+            conflictos.add(t["indice"])
+    return conflictos
+
+
 def entregas_del_lote(
     llave: bytes,
     lote: dict,
@@ -54,8 +71,11 @@ def entregas_del_lote(
     salida = []
     nombre_tienda = tienda.get("nombre") or tienda.get("tienda")
     url_tienda = tienda.get("url_publica") or f"https://{tienda.get('tienda')}"
+    # Evitar ventana de entrega antes de concluir comprobaciones de unicidad/cierre de emisión
+    en_emision = lote.get("estado") == "emitiendo"
+    conflictos = indices_en_conflicto_gid(tarjetas)
     for t in tarjetas:
-        if t.get("estado") != "emitida":
+        if en_emision or t["indice"] in conflictos or t.get("estado") != "emitida":
             salida.append({"indice": t["indice"], "lista": False})
             continue
         if t.get("codigo_lo_genera_shopify"):
@@ -96,18 +116,32 @@ def entregas_del_lote(
     return salida
 
 
-def csv_del_lote(lote: dict, tarjetas: list[dict], entregas: list[dict], *, incluir_codigos: bool = False) -> str:
-    """Exporta CSV del lote. Por defecto enmascara los códigos para no filtrar instrumentos canjeables."""
+def csv_del_lote(
+    lote: dict,
+    tarjetas: list[dict],
+    entregas: list[dict],
+    *,
+    incluir_codigos: bool = False,
+    incluir_enlaces: bool = False,
+) -> str:
+    """Exporta CSV del lote. Por defecto omite códigos completos y enlaces canjeables."""
     por_indice = {e["indice"]: e for e in entregas}
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["indice", "monto_mxn", "referencia_codigo", "estado", "nombre", "whatsapp", "correo",
-                "enlace_revocado", "url_tarjeta"])
+    cab = ["indice", "monto_mxn", "referencia_codigo", "estado", "nombre", "whatsapp", "correo", "enlace_revocado"]
+    if incluir_enlaces:
+        cab.append("url_tarjeta")
+    w.writerow(cab)
     for t in tarjetas:
         e = por_indice.get(t["indice"], {})
-        ref = e.get("codigo", "") if incluir_codigos else e.get("enmascarado", f"•••• {t.get('ultimos', '')}".strip())
-        url = "" if e.get("enlace_revocado") else e.get("url_tarjeta", "")
-        w.writerow([
+        lista = bool(e.get("lista"))
+        if not lista:
+            ref = ""
+        elif incluir_codigos:
+            ref = e.get("codigo", "")
+        else:
+            ref = e.get("enmascarado", f"•••• {t.get('ultimos', '')}".strip())
+        fila = [
             t["indice"],
             f"{t['monto'] // 100}.{t['monto'] % 100:02d}",
             ref,
@@ -115,7 +149,9 @@ def csv_del_lote(lote: dict, tarjetas: list[dict], entregas: list[dict], *, incl
             t.get("nombre", ""),
             t.get("whatsapp", ""),
             t.get("correo", ""),
-            "si" if e.get("enlace_revocado") else "no",
-            url,
-        ])
+            "si" if (t.get("enlace_revocado") or e.get("enlace_revocado")) else "no",
+        ]
+        if incluir_enlaces:
+            fila.append("" if (not lista or e.get("enlace_revocado")) else e.get("url_tarjeta", ""))
+        w.writerow(fila)
     return buf.getvalue()
