@@ -1327,6 +1327,31 @@ table.tt-table tbody tr.clickable:hover { background: #fafafa; }
 /* ==========================================================================
    Responsivo (Tablet / Móvil 390px y 360px sin desbordamiento)
    ========================================================================== */
+/* Paso de bienvenida: logo del comercio al abrir la app por primera vez */
+.tt-bienvenida { border-color: var(--tt-brand, var(--tt-border)); }
+.tt-bienvenida-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.2fr);
+  gap: 18px;
+  align-items: center;
+}
+.tt-bienvenida-controles { display: grid; gap: 8px; align-content: start; justify-items: start; }
+.tt-bienvenida-controles .tt-hint { margin: 0; }
+.tt-bienvenida-controles .tt-actions { margin-top: 6px; }
+.tt-bienvenida-previa { margin: 0; display: grid; gap: 6px; }
+.tt-bienvenida-previa canvas {
+  width: 100%;
+  max-width: 480px;
+  height: auto;
+  aspect-ratio: 1200 / 750;
+  border-radius: 14px;
+  box-shadow: var(--tt-shadow-card);
+}
+@media (max-width: 720px) {
+  .tt-bienvenida-grid { grid-template-columns: minmax(0, 1fr); }
+  .tt-bienvenida-previa { order: -1; }
+}
+
 @media (max-width: 960px) {
   .sh-menu-btn { display: inline-flex; align-items: center; gap: 5px; }
   .sh-search { display: none; }

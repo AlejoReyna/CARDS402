@@ -434,6 +434,7 @@
     if (disUse.logo && disUse.logo.url_legada) logoUrl = disUse.logo.url_legada;
     else if (metaTienda && metaTienda.logo_url) logoUrl = metaTienda.logo_url;
     else if (disUse.logo && disUse.logo.activo_id && !ES_DEMO) logoUrl = `/activos/${disUse.logo.activo_id}`;
+    else if (ES_DEMO && leerLogoMarcaDemo()) logoUrl = leerLogoMarcaDemo().datos;
     _mostrarLogoCabecera(logoUrl || null, nombre);
   }
 
@@ -986,14 +987,51 @@
     if ($("diseno-dedicatoria-contador")) $("diseno-dedicatoria-contador").textContent = `${dis.dedicatoria.length}/90`;
   }
 
+  /** Data URL de un canvas o de un <img> ya cargado (los restaurados son <img>). */
+  function imagenADataUrl(img, tipo, calidad) {
+    if (!img) return "";
+    if (typeof img.toDataURL === "function") return img.toDataURL(tipo, calidad);
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth || img.width || 1;
+    c.height = img.naturalHeight || img.height || 1;
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL(tipo, calidad);
+  }
+
+  /* Demo: las imágenes nunca salen del navegador, así que el logo de la MARCA
+     guardada vive en localStorage (separado del borrador del editor). */
+  const MARCA_LOGO_DEMO_KEY = `tt_marca_logo_${CFG.mode}`;
+  function leerLogoMarcaDemo() {
+    if (!ES_DEMO) return null;
+    try {
+      const v = JSON.parse(localStorage.getItem(MARCA_LOGO_DEMO_KEY) || "null");
+      if (v && typeof v.datos === "string" && v.datos.startsWith("data:image/png;base64,")) {
+        return { datos: v.datos, base: v.base === "oscura" ? "oscura" : "clara" };
+      }
+    } catch (_e) { /* sin storage */ }
+    return null;
+  }
+  function guardarLogoMarcaDemo(img, base) {
+    if (!ES_DEMO) return;
+    try {
+      if (img) {
+        localStorage.setItem(MARCA_LOGO_DEMO_KEY, JSON.stringify({
+          datos: imagenADataUrl(img, "image/png"), base: base === "oscura" ? "oscura" : "clara",
+        }));
+      } else {
+        localStorage.removeItem(MARCA_LOGO_DEMO_KEY);
+      }
+    } catch (_e) { /* cuota excedida: la marca sigue en memoria */ }
+  }
+
   function persistirDisenoLocal() {
     if (!ES_DEMO) return;
     try {
       const datos = {
         diseno: serializarDisenoPuro(disenoBorrador),
         lote: serializarDisenoPuro(disenoLote || disenoBorrador),
-        logoData: logoImg ? logoImg.toDataURL("image/png") : "",
-        fondoData: fondoImg ? fondoImg.toDataURL("image/jpeg", 0.85) : "",
+        logoData: logoImg ? imagenADataUrl(logoImg, "image/png") : "",
+        fondoData: fondoImg ? imagenADataUrl(fondoImg, "image/jpeg", 0.85) : "",
       };
       const total = (datos.logoData.length + datos.fondoData.length);
       if (total > 1800000) { datos.logoData = ""; datos.fondoData = ""; }
@@ -1027,30 +1065,49 @@
     renderDiseno();
   }
 
+  /**
+   * Validación y normalización de imágenes compartida por el editor y el paso de
+   * bienvenida: formato PNG/JPG/WebP, hasta 4 MB y 18 MP, re-codificada en un
+   * canvas (sin metadatos) con lado máximo de 800 px (logo) o 1600 px (fondo).
+   * El servidor vuelve a validar firma, tamaño y dimensiones en /api/marca/activo.
+   */
+  const MSG_IMAGEN_FORMATO = "Usa PNG, JPG o WebP de hasta 4 MB y 18 megapíxeles. Si la imagen falla, tu tarjeta seguirá mostrando el nombre de la tienda.";
+  async function prepararImagenArchivo(tipo, archivo) {
+    if (!archivo) throw new Error(MSG_IMAGEN_FORMATO);
+    if (archivo.size > 4000000 || !["image/png", "image/jpeg", "image/webp"].includes(archivo.type)) {
+      throw new Error(MSG_IMAGEN_FORMATO);
+    }
+    let bitmap;
+    try { bitmap = await createImageBitmap(archivo); }
+    catch (_e) { throw new Error("No pudimos leer esa imagen. Tu tarjeta seguirá mostrando el nombre de la tienda, sin bloquear el regalo."); }
+    if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > 18000000) {
+      bitmap.close();
+      throw new Error("La imagen supera 18 megapíxeles o está dañada.");
+    }
+    const tamMax = tipo === "logo" ? 800 : 1600;
+    const z = Math.min(1, tamMax / Math.max(bitmap.width, bitmap.height));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(bitmap.width * z));
+    c.height = Math.max(1, Math.round(bitmap.height * z));
+    c.getContext("2d").drawImage(bitmap, 0, 0, c.width, c.height);
+    bitmap.close();
+    return c;
+  }
+
   async function cargarImagenArchivo(tipo, archivo) {
     const msg = $(tipo === "logo" ? "logo-msg" : "fondo-msg");
     if (!archivo) return;
     const seq = ++disenoSeq[tipo];
     const falla = (texto) => { if (msg && seq === disenoSeq[tipo]) msg.textContent = texto; };
     if (archivo.size > 4000000 || !["image/png", "image/jpeg", "image/webp"].includes(archivo.type)) {
-      falla("Usa PNG, JPG o WebP de hasta 4 MB y 18 megapíxeles. Si la imagen falla, tu tarjeta seguirá mostrando el nombre de la tienda.");
+      falla(MSG_IMAGEN_FORMATO);
       return;
     }
     if (msg) msg.textContent = "Preparando imagen…";
     try {
-      const bitmap = await createImageBitmap(archivo);
-      if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > 18000000) {
-        bitmap.close();
-        falla("La imagen supera 18 megapíxeles o está dañada.");
-        return;
-      }
-      const tamMax = tipo === "logo" ? 800 : 1600;
-      const z = Math.min(1, tamMax / Math.max(bitmap.width, bitmap.height));
-      const c = document.createElement("canvas");
-      c.width = Math.max(1, Math.round(bitmap.width * z));
-      c.height = Math.max(1, Math.round(bitmap.height * z));
-      c.getContext("2d").drawImage(bitmap, 0, 0, c.width, c.height);
-      bitmap.close();
+      let c;
+      try { c = await prepararImagenArchivo(tipo, archivo); }
+      catch (e) { falla(e.message); return; }
       if (seq !== disenoSeq[tipo]) return;
       if (tipo === "logo") {
         logoImg = c;
@@ -1114,10 +1171,15 @@
       } else {
         disenoGuardado = clonarDiseno(paraGuardar);
       }
+      if (ES_DEMO) {
+        guardarLogoMarcaDemo(logoImg, disenoBorrador.logo.base);
+        disenoGuardado.logo = { presente: !!logoImg, activo_id: null, base: disenoBorrador.logo.base, url_legada: "" };
+      }
       marcaVersion += 1;
       aplicarCabeceraComercio(disenoGuardado, estadoServidor && estadoServidor.tienda);
       if (loteAbierto) await abrirLote(loteAbierto, false);
       renderDiseno();
+      evaluarBienvenidaLogo();
       aviso("Marca guardada para lotes futuros. El lote ya creado conserva su diseño.", "success");
     } catch (e) { aviso(e.message, "critical"); }
   }
@@ -1167,6 +1229,184 @@
     } else {
       aviso("Cambios descartados: volviste a la marca guardada.", "info");
     }
+  }
+
+  /* ======================================================================
+     Paso de bienvenida: el comercio pone su logo al abrir la app por primera vez.
+     - Se muestra si la tienda no tiene logo guardado (y no lo pospuso en esta sesión).
+     - Reusa la validación del editor (prepararImagenArchivo), la subida
+       POST /api/marca/activo y POST /api/marca. No crea otro almacenamiento.
+     - Solo toca presentación: nunca importes, cobro ni emisión.
+     ====================================================================== */
+  let bienvenidaLogo = null;
+  let bienvenidaBase = "clara";
+  let bienvenidaSeq = 0;
+  let bienvenidaGuardando = false;
+  const BIENVENIDA_PERSONA = { nombre: "Sofía", monto: 50000 };
+
+  function claveBienvenidaPospuesta() {
+    const tienda = (estadoServidor && estadoServidor.tienda && estadoServidor.tienda.tienda) || "";
+    return `tt_bienvenida_logo_${CFG.mode}_${tienda}`;
+  }
+  function bienvenidaPospuesta() {
+    try { return sessionStorage.getItem(claveBienvenidaPospuesta()) === "1"; } catch (_e) { return false; }
+  }
+  function nombreTiendaActual() {
+    const t = (estadoServidor && estadoServidor.tienda) || {};
+    return ((disenoGuardado && disenoGuardado.nombre_visible) || t.nombre || t.tienda || (ES_DEMO ? "Café Nube" : "Tu tienda")).trim();
+  }
+  function tieneLogoGuardado() {
+    if (ES_DEMO) return !!leerLogoMarcaDemo();
+    const logo = (disenoGuardado && disenoGuardado.logo) || {};
+    const t = (estadoServidor && estadoServidor.tienda) || {};
+    return !!(logo.activo_id || logo.url_legada || t.logo_url);
+  }
+  /** Marca guardada + el logo elegido en la bienvenida (sin dedicatoria). */
+  function disenoBienvenida() {
+    const d = clonarDiseno(disenoGuardado) || disenoPorDefecto(nombreTiendaActual());
+    if (!d.nombre_visible) d.nombre_visible = nombreTiendaActual().slice(0, 60);
+    d.dedicatoria = "";
+    d.logo = { presente: !!bienvenidaLogo, activo_id: null, base: bienvenidaBase, url_legada: "" };
+    return d;
+  }
+  function renderBienvenida() {
+    const canvas = $("bienvenida-canvas");
+    if (canvas) {
+      const dis = serializarDisenoPuro(disenoBienvenida());
+      dibujarTarjeta(canvas, dis, BIENVENIDA_PERSONA, {
+        logoImg: bienvenidaLogo,
+        fondoImg: dis.fondo.presente ? fondoImg : null,
+      });
+      canvas.setAttribute(
+        "aria-label",
+        bienvenidaLogo
+          ? `Vista previa de la tarjeta de ${dis.nombre_visible} con tu logo`
+          : `Vista previa de la tarjeta de ${dis.nombre_visible}, todavía sin logo`,
+      );
+    }
+    if ($("btn-bienvenida-guardar")) $("btn-bienvenida-guardar").disabled = !bienvenidaLogo || bienvenidaGuardando;
+    if ($("btn-bienvenida-subir")) {
+      $("btn-bienvenida-subir").textContent = bienvenidaLogo ? "Elegir otra imagen" : "Subir logo";
+      $("btn-bienvenida-subir").disabled = bienvenidaGuardando;
+    }
+  }
+  function evaluarBienvenidaLogo() {
+    const sec = $("bienvenida-logo");
+    if (!sec) return;
+    const soloLectura = !!(estadoServidor && estadoServidor.staging_solo_lectura);
+    const mostrar = !!estadoServidor && !soloLectura && !tieneLogoGuardado() && !bienvenidaPospuesta();
+    sec.classList.toggle("oculto", !mostrar);
+    if (mostrar) renderBienvenida();
+  }
+  async function cargarLogoBienvenida(archivo) {
+    const msg = $("bienvenida-msg");
+    if (!archivo) return;
+    const seq = ++bienvenidaSeq;
+    if (msg) msg.textContent = "Preparando imagen…";
+    try {
+      const c = await prepararImagenArchivo("logo", archivo);
+      if (seq !== bienvenidaSeq) return;
+      bienvenidaLogo = c;
+      const extraida = analizarPaletaLogo(c);
+      bienvenidaBase = extraida && extraida.base === "oscura" ? "oscura" : "clara";
+      if (msg) msg.textContent = "Así se verá tu logo en cada tarjeta. Pulsa «Guardar logo» para usarlo en tu tienda.";
+    } catch (e) {
+      if (seq !== bienvenidaSeq) return;
+      bienvenidaLogo = null;
+      if (msg) msg.textContent = e.message;
+    }
+    renderBienvenida();
+  }
+  async function guardarLogoBienvenida() {
+    if (!bienvenidaLogo || bienvenidaGuardando) return;
+    const msg = $("bienvenida-msg");
+    bienvenidaGuardando = true;
+    renderBienvenida();
+    if (msg) msg.textContent = "Guardando tu logo…";
+    try {
+      let activoId = null;
+      if (!ES_DEMO) {
+        const subida = await apiPanel("/marca/activo", {
+          method: "POST",
+          body: JSON.stringify({ tipo: "logo", datos: bienvenidaLogo.toDataURL("image/png") }),
+        });
+        activoId = subida.activo_id;
+      }
+      const anterior = clonarDiseno(disenoGuardado);
+      const nuevo = disenoBienvenida();
+      nuevo.logo = { presente: true, activo_id: activoId, base: bienvenidaBase };
+      const paraGuardar = serializarDisenoPuro(nuevo);
+      const res = await apiPanel("/marca", { method: "POST", body: JSON.stringify({ diseno: paraGuardar }) });
+      if (res.tienda && estadoServidor) estadoServidor.tienda = res.tienda;
+      disenoGuardado = {
+        ...normalizarDisenoCliente((res.tienda && res.tienda.diseno) || paraGuardar, paraGuardar.nombre_visible),
+        dedicatoria: "",
+      };
+      if (ES_DEMO) {
+        guardarLogoMarcaDemo(bienvenidaLogo, bienvenidaBase);
+        disenoGuardado.logo = { presente: true, activo_id: null, base: bienvenidaBase, url_legada: "" };
+      } else if (!disenoGuardado.logo.activo_id) {
+        throw new Error("Shopify no confirmó el logo guardado. Intenta de nuevo.");
+      }
+      marcaVersion += 1;
+
+      // El editor adopta el logo si no tenía cambios propios (o no tenía logo).
+      const borradorIgual = !!anterior && igualDiseno(disenoBorrador, anterior);
+      const loteIgual = !!anterior && igualDiseno(disenoLote, anterior);
+      const loteAntes = clonarDiseno(disenoLote);
+      if (borradorIgual || (!logoImg && !logoActivoId)) {
+        logoImg = bienvenidaLogo;
+        logoActivoId = activoId;
+        paletaExtraidaLogo = analizarPaletaLogo(bienvenidaLogo);
+        if (borradorIgual) {
+          disenoBorrador = { ...clonarDiseno(disenoGuardado), dedicatoria: (disenoBorrador && disenoBorrador.dedicatoria) || "" };
+        } else if (disenoBorrador) {
+          disenoBorrador.logo = clonarDiseno(disenoGuardado.logo);
+        }
+        if (loteIgual) {
+          disenoLote = { ...clonarDiseno(disenoGuardado), dedicatoria: (disenoLote && disenoLote.dedicatoria) || "" };
+        }
+        escribirControlesDiseno(disenoBorrador);
+      }
+      persistirDisenoLocal();
+      aplicarCabeceraComercio(disenoGuardado, estadoServidor && estadoServidor.tienda);
+      renderDiseno();
+      if (cotizacionRevisada && !igualDiseno(loteAntes, disenoLote)) invalidarVistaPrevia();
+      if (msg) msg.textContent = "";
+      evaluarBienvenidaLogo();
+      aviso(
+        ES_DEMO
+          ? "Logo guardado en este navegador (demo). Ya aparece en la cabecera y en la vista previa de la tarjeta."
+          : "Logo guardado. Ya aparece en la cabecera, en la vista previa y en la página de cada tarjeta que envíes.",
+        "success",
+      );
+    } catch (e) {
+      if (msg) msg.textContent = e.message || "No se pudo guardar el logo. Intenta de nuevo.";
+    } finally {
+      bienvenidaGuardando = false;
+      renderBienvenida();
+    }
+  }
+  function posponerBienvenida() {
+    try { sessionStorage.setItem(claveBienvenidaPospuesta(), "1"); } catch (_e) { /* sin storage */ }
+    bienvenidaSeq++;
+    bienvenidaLogo = null;
+    if ($("bienvenida-msg")) $("bienvenida-msg").textContent = "";
+    evaluarBienvenidaLogo();
+    aviso("Puedes poner tu logo cuando quieras desde «Diseñar tarjeta».", "info");
+  }
+  function initBienvenidaLogo() {
+    const input = $("bienvenida-archivo");
+    if (input) {
+      input.addEventListener("change", () => {
+        const f = input.files[0];
+        input.value = "";
+        cargarLogoBienvenida(f);
+      });
+    }
+    if ($("btn-bienvenida-subir")) $("btn-bienvenida-subir").addEventListener("click", () => input && input.click());
+    if ($("btn-bienvenida-guardar")) $("btn-bienvenida-guardar").addEventListener("click", () => { guardarLogoBienvenida(); });
+    if ($("btn-bienvenida-despues")) $("btn-bienvenida-despues").addEventListener("click", posponerBienvenida);
   }
 
   function initDisenoEditor() {
@@ -1396,19 +1636,20 @@
     const nombre = t.nombre || (ES_DEMO ? "Café Nube" : t.tienda || "Tu tienda");
     const color = t.color || "#C84B31";
     // Marca versionada del servidor (o derivada legada nombre/color/logo_url).
+    // Sin diseño del servidor ni marca elegida, se usa la paleta completa por defecto:
+    // tres colores iguales dejan Órbita, Jardín, Fiesta y Sello como un color liso.
+    const colorElegido = t.color && String(t.color).toUpperCase() !== "#C84B31";
     const desdeServidor = normalizarDisenoCliente(
       t.diseno || {
-        nombre_visible: nombre,
-        plantilla: "orbita",
-        tipografia: "moderna",
-        paleta: [color, color, color],
+        ...disenoPorDefecto(nombre),
+        ...(colorElegido ? { tipografia: "moderna", paleta: [color, color, color] } : {}),
         logo: t.logo_url ? { presente: true, activo_id: null, base: "clara", url_legada: t.logo_url } : { presente: false, activo_id: null, base: "clara" },
-        fondo: { presente: false, activo_id: null, pos_x: 50, pos_y: 50, limpio: false },
-        dedicatoria: "",
       },
       nombre,
     );
     disenoGuardado = { ...desdeServidor, dedicatoria: "" };
+    const logoMarcaDemo = leerLogoMarcaDemo();
+    if (logoMarcaDemo) disenoGuardado.logo = { presente: true, activo_id: null, base: logoMarcaDemo.base, url_legada: "" };
     disenoLote = clonarDiseno(disenoGuardado);
     disenoBorrador = clonarDiseno(disenoGuardado);
     logoActivoId = desdeServidor.logo.activo_id || null;
@@ -1433,6 +1674,9 @@
     escribirControlesDiseno(disenoBorrador);
     aplicarPreviewMarca(nombre, color);
     if (ES_DEMO) await restaurarDisenoLocalDemo();
+    if (logoMarcaDemo && !logoImg && disenoBorrador && disenoBorrador.logo.presente) {
+      await cargarImagenDesdeDatos("logo", logoMarcaDemo.datos);
+    }
     renderDiseno();
 
     if ($("entorno-badge") && !ES_DEMO) {
@@ -1456,6 +1700,7 @@
       estadoServidor.asistente_diseno ? disenoBorrador : disenoGuardado,
       t,
     );
+    evaluarBienvenidaLogo();
 
     if (estadoServidor.staging_solo_lectura) {
       aviso("Entorno staging en modo solo lectura: panel autenticado y vista previa listos; cobros y emisión real deshabilitados.", "info");
@@ -2119,6 +2364,10 @@
           sessionStorage.removeItem(STORAGE_KEY);
           sessionStorage.removeItem(STORAGE_IDEM_KEY);
           try { localStorage.removeItem(DISENO_STORAGE_KEY); } catch (_e) { /* sin storage */ }
+          try { localStorage.removeItem(MARCA_LOGO_DEMO_KEY); } catch (_e) { /* sin storage */ }
+          try { sessionStorage.removeItem(claveBienvenidaPospuesta()); } catch (_e) { /* sin storage */ }
+          bienvenidaLogo = null; bienvenidaBase = "clara";
+          if ($("bienvenida-msg")) $("bienvenida-msg").textContent = "";
           logoImg = null; fondoImg = null; logoActivoId = null; fondoActivoId = null;
           paletaExtraidaLogo = null; revelarEjemplo = false;
           loteAbierto = null;
@@ -2148,6 +2397,7 @@
 
   async function iniciar() {
     enlazarEventos();
+    initBienvenidaLogo();
     try {
       await cargarEstado();
       await cargarLotes();

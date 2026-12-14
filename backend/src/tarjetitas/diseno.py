@@ -152,9 +152,53 @@ def diseno_legacy(tienda: dict | None) -> dict:
     }
 
 
-def diseno_desde_tienda(tienda: dict | None) -> dict:
-    """Diseño efectivo de la tienda: el versionado si existe; si no, el legado."""
+COLOR_INSTALACION = "#C84B31"
+
+
+def es_tienda_sin_marca(tienda: dict | None) -> bool:
+    """Tienda recién instalada: nunca guardó marca ni eligió color o logo.
+
+    `guardar_instalacion` deja `color=#C84B31` por defecto. Ese color no lo eligió
+    el comercio, así que no debe convertirse en una paleta de un solo tono.
+    """
     t = tienda or {}
+    if isinstance(t.get("diseno"), dict) and t.get("diseno"):
+        return False
+    if int(t.get("marca_version") or 0) > 0:
+        return False
+    if str(t.get("logo_url") or "").strip():
+        return False
+    color = str(t.get("color") or "").strip().upper()
+    return color in ("", COLOR_INSTALACION)
+
+
+def diseno_inicial(tienda: dict | None) -> dict:
+    """Diseño de arranque con paleta completa (Ciruela), igual al del editor.
+
+    Con una paleta de tres colores iguales, Órbita, Jardín, Fiesta y Sello dibujan
+    sus ornamentos del mismo color que el fondo y la tarjeta se ve lisa.
+    """
+    t = tienda or {}
+    return {
+        "version": VERSION_DISENO,
+        "nombre_visible": limpiar_texto_visible(t.get("nombre") or t.get("tienda") or "", MAX_NOMBRE_VISIBLE),
+        "plantilla": "orbita",
+        "tipografia": "elegante",
+        "paleta": list(PALETAS["ciruela"]),
+        "logo": {"presente": False, "activo_id": None, "base": "clara", "url_legada": ""},
+        "fondo": {"presente": False, "activo_id": None, "pos_x": 50, "pos_y": 50, "limpio": False},
+        "dedicatoria": "",
+    }
+
+
+def diseno_desde_tienda(tienda: dict | None) -> dict:
+    """Diseño efectivo de la tienda: el versionado si existe; si no, el legado.
+
+    Una tienda recién instalada (sin marca guardada) recibe `diseno_inicial`.
+    """
+    t = tienda or {}
+    if es_tienda_sin_marca(t):
+        return diseno_inicial(t)
     guardado = t.get("diseno")
     if isinstance(guardado, dict) and guardado:
         try:

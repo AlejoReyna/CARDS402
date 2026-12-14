@@ -79,6 +79,32 @@
 
       <div id="aviso" class="tt-banner info oculto" role="status" aria-live="polite"></div>
 
+      <section id="bienvenida-logo" class="tt-card tt-bienvenida oculto" aria-labelledby="h-bienvenida">
+        <div class="tt-card-head">
+          <div>
+            <h2 id="h-bienvenida">Te damos la bienvenida a CARDS402: pon el logo de tu tienda</h2>
+            <p class="tt-card-sub">Aparecerá en la cabecera de este panel y en cada tarjeta de regalo que envíes. Puedes cambiarlo cuando quieras en «Diseñar tarjeta».</p>
+          </div>
+          <span class="tt-badge info">Paso 1 de 1</span>
+        </div>
+        <div class="tt-bienvenida-grid">
+          <div class="tt-bienvenida-controles">
+            <input type="file" id="bienvenida-archivo" accept="image/png,image/jpeg,image/webp" hidden>
+            <button id="btn-bienvenida-subir" class="tt-btn" type="button">Subir logo</button>
+            <p class="tt-hint">PNG, JPG o WebP de hasta 4 MB. Un fondo transparente se ve mejor.</p>
+            <div id="bienvenida-msg" class="tt-hint" role="status" aria-live="polite"></div>
+            <div class="tt-actions">
+              <button id="btn-bienvenida-guardar" class="tt-btn primary" type="button" disabled>Guardar logo</button>
+              <button id="btn-bienvenida-despues" class="tt-btn" type="button">Después</button>
+            </div>
+          </div>
+          <figure class="tt-bienvenida-previa">
+            <canvas id="bienvenida-canvas" width="600" height="375" role="img" aria-label="Vista previa de la tarjeta"></canvas>
+            <figcaption class="tt-hint">Vista previa · Sin saldo real</figcaption>
+          </figure>
+        </div>
+      </section>
+
       <section class="tt-card tt-quickbar" aria-label="Inicio rápido de demostración">
         <div class="tt-quickbar-copy">
           <strong>Prueba el flujo completo en 60 segundos</strong>
