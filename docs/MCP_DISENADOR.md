@@ -124,6 +124,19 @@ En **simulación**, la tienda MCP permitida sigue siendo `cafe-nube-demo.myshopi
 
 Usa el token **de la tienda** (`scripts/comercios.py token-mcp --entorno produccion --tienda <dominio>.myshopify.com`), nunca `MCP_HTTP_TOKEN`, que ve todas las tiendas. Comprueba con `/mcp` en Antigravity que aparezcan las herramientas antes de grabar.
 
+## ChatGPT con la tienda de un comercio
+
+ChatGPT (web, plan de pago) solo conecta servidores MCP con OAuth o sin autenticación; no manda encabezados propios. Por eso el token **del comercio** también se acepta en la URL:
+
+```text
+https://{ID}.execute-api.us-east-2.amazonaws.com/mcp?token=TOKEN_DE_LA_TIENDA
+```
+
+En chatgpt.com/plugins: **+** → «Add custom MCP server» → esa URL → «No authentication» → aceptar el aviso → crear e instalar el plugin.
+
+- El token interno `MCP_HTTP_TOKEN` **nunca** se acepta en la URL (responde 401).
+- El token en la URL queda visible en la configuración de ChatGPT y puede aparecer en registros. Solo da acceso a las herramientas de diseño de esa tienda. Revócalo al terminar con `scripts/comercios.py token-mcp --entorno produccion --tienda <dominio> --revocar`.
+
 ## Prueba real en Monetta staging (local)
 
 Con el panel conectado a `monetta-staging.myshopify.com`, el backend local de staging y el MCP pueden compartir **el mismo estado en memoria** vía un puente solo loopback (sin pasar por el túnel HTTPS ni exponer pagos).

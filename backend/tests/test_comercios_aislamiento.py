@@ -502,3 +502,51 @@ def test_mcp_http_token_de_comercio_solo_ve_su_tienda(ctx, monkeypatch):
         assert llamar(token_a, TIENDA_A)[0] == 401
     finally:
         reiniciar_almacen_para_pruebas()
+
+
+def test_mcp_token_de_comercio_en_la_url_para_chatgpt(ctx, monkeypatch):
+    """ChatGPT no manda encabezados: el token del comercio puede ir en ?token=."""
+    from starlette.testclient import TestClient
+
+    from tarjetitas.mcp_disenador.servidor_aws import crear_aplicacion_mcp
+
+    _activar_produccion_global(ctx)
+    cmod.dar_de_alta_comercio(ctx.repo, tienda=TIENDA_A, client_id=CLIENT_A)
+    cmod.dar_de_alta_comercio(ctx.repo, tienda=TIENDA_B, client_id=CLIENT_B)
+    token_a = cmod.emitir_token_mcp(ctx.repo, tienda=TIENDA_A)
+    monkeypatch.setenv("MCP_HTTP_TOKEN", "token-interno")
+    monkeypatch.setenv("TARJETITAS_MCP_ALMACEN", "aws")
+
+    def llamar(token: str | None, tienda: str, metodo: str = "tools/call") -> tuple[int, str]:
+        reiniciar_almacen_para_pruebas()
+        params = {"name": "guardar_borrador", "arguments": {"tienda": tienda, "diseno": {
+            "nombre_visible": "Prueba", "plantilla": "orbita", "tipografia": "elegante",
+            "paleta": list(dmod.PALETAS["ciruela"]),
+        }}} if metodo == "tools/call" else {}
+        with TestClient(crear_aplicacion_mcp()) as cliente:
+            r = cliente.post(
+                "/mcp",
+                params={} if token is None else {"token": token},
+                headers={"Accept": "application/json, text/event-stream"},
+                json={"jsonrpc": "2.0", "id": 1, "method": metodo, "params": params},
+            )
+        return r.status_code, r.text
+
+    try:
+        estado, texto = llamar(token_a, TIENDA_A, "tools/list")
+        assert estado == 200 and "guardar_borrador" in texto, texto
+        estado, texto = llamar(token_a, TIENDA_A)
+        assert estado == 200 and '"isError":false' in texto.replace(" ", ""), texto
+        assert ctx.repo.mcp_borrador(TIENDA_A) is not None
+        # El token sigue limitado a su tienda.
+        estado, texto = llamar(token_a, TIENDA_B)
+        assert estado == 200 and "solo da acceso" in texto, texto
+        assert ctx.repo.mcp_borrador(TIENDA_B) is None
+        # Sin token, con token alterado o con el token interno en la URL: 401.
+        assert llamar(None, TIENDA_A)[0] == 401
+        assert llamar(token_a + "0", TIENDA_A)[0] == 401
+        assert llamar("token-interno", TIENDA_B)[0] == 401
+        cmod.revocar_token_mcp(ctx.repo, tienda=TIENDA_A)
+        assert llamar(token_a, TIENDA_A)[0] == 401
+    finally:
+        reiniciar_almacen_para_pruebas()

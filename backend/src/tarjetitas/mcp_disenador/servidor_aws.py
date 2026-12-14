@@ -2,6 +2,8 @@
 
 MCP_HTTP_TOKEN es interno de Tarjetitas y ve todas las tiendas: no se entrega a comercios.
 A un comercio se le da su propio token (`scripts/comercios.py token-mcp`), limitado a su tienda.
+Ese token puede ir en el encabezado Authorization o, para clientes como ChatGPT que no
+admiten encabezados, en la URL: /mcp?token=... (el token interno nunca se acepta en la URL).
 """
 from __future__ import annotations
 
@@ -35,6 +37,20 @@ class _AuthMcpHttp(BaseHTTPMiddleware):
             )
         auth = request.headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if not token:
+            # ChatGPT solo conecta servidores con OAuth o sin autenticación: el token
+            # del comercio puede ir en la URL (?token=...). El token interno no se
+            # acepta ahí, para que nunca quede escrito en una URL.
+            token_url = (request.query_params.get("token") or "").strip()
+            if token_url:
+                limite = tienda_de_token_mcp(contexto().repo, token_url)
+                if not limite:
+                    return JSONResponse({"error": "No autorizado"}, status_code=401)
+                marca = TIENDA_DEL_TOKEN.set(limite)
+                try:
+                    return await call_next(request)
+                finally:
+                    TIENDA_DEL_TOKEN.reset(marca)
         limite = None
         if not token or not secrets.compare_digest(token.encode(), esperado.encode()):
             limite = tienda_de_token_mcp(contexto().repo, token) if token else None
