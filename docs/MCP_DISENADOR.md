@@ -103,6 +103,27 @@ Tras el deploy, anota el output **McpUrl** y configura el cliente MCP con transp
 
 En **simulación**, la tienda MCP permitida sigue siendo `cafe-nube-demo.myshopify.com`. En **staging**, respeta `TIENDAS_AUTORIZADAS` (p. ej. `monetta-staging.myshopify.com`).
 
+## Gemini con la tienda de un comercio (diciembre 2026)
+
+- **App de Gemini (gemini.google.com, «Custom apps»):** Google solo la ofrece a personas de 18 años o más **en Estados Unidos**, con cuenta personal, en inglés y con historial activo. Además pide OAuth o registro dinámico de cliente; este servidor usa un token Bearer fijo. Desde México no sirve para la demo.
+- **Gemini CLI:** Google la reemplazó por **Antigravity CLI** el 18 de junio de 2026 para cuentas personales.
+- **Antigravity (CLI o IDE de Google, con Gemini):** sí admite un servidor MCP remoto con encabezado `Authorization`. Archivo global `~/.gemini/config/mcp_config.json`, clave `serverUrl` (no `httpUrl`), sin comentarios en el JSON:
+
+```json
+{
+  "mcpServers": {
+    "cards402-disenador": {
+      "serverUrl": "https://{ID}.execute-api.us-east-2.amazonaws.com/mcp",
+      "headers": {
+        "Authorization": "Bearer TOKEN_DE_LA_TIENDA"
+      }
+    }
+  }
+}
+```
+
+Usa el token **de la tienda** (`scripts/comercios.py token-mcp --entorno produccion --tienda <dominio>.myshopify.com`), nunca `MCP_HTTP_TOKEN`, que ve todas las tiendas. Comprueba con `/mcp` en Antigravity que aparezcan las herramientas antes de grabar.
+
 ## Prueba real en Monetta staging (local)
 
 Con el panel conectado a `monetta-staging.myshopify.com`, el backend local de staging y el MCP pueden compartir **el mismo estado en memoria** vía un puente solo loopback (sin pasar por el túnel HTTPS ni exponer pagos).
