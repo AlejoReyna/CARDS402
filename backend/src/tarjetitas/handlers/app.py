@@ -5,13 +5,16 @@ import html
 import json
 import os
 import re
+import secrets as _secrets
 import time
 from pathlib import Path
 
+from .. import diseno as dismod
 from .. import dominio as d
 from .. import servicio as s
+from ..activos import ActivoInvalido, validar_activo
 from ..entrega import csv_del_lote, entregas_del_lote
-from ..repo import ahora_iso
+from ..repo import ahora_iso, nuevo_id
 from ..shopify import (
     DOMINIO_TIENDA,
     ErrorShopify,
@@ -88,6 +91,8 @@ def _registrar_prueba_sesion_staging(
 
 
 def _instalar(ctx, tienda: str, client_id: str, token_sesion: str) -> dict:
+    import secrets as _secrets
+
     secreto = ctx.secretos.apps_shopify()[client_id]
     datos = (ctx.intercambio or token_exchange)(tienda, client_id, secreto, token_sesion)
     access_token = datos["access_token"]
@@ -116,14 +121,24 @@ def _instalar(ctx, tienda: str, client_id: str, token_sesion: str) -> dict:
     except (ErrorShopify, KeyError, TypeError) as exc:
         log.warning({"evento": "info_tienda_fallo", "tienda": tienda, "error": str(exc)})
 
-    ctx.secretos.guardar_token_shopify(
-        tienda,
-        client_id,
-        access_token,
-        refresh_token=refresh_token,
-        expires_at=expires_at,
-        refresh_token_expires_at=refresh_expires_at,
+    lock_owner = f"inst-{_secrets.token_hex(6)}"
+    lock_ok = (
+        ctx.repo.adquirir_lock_token_shopify(tienda, lock_owner, ahora_ts, lease_seg=30)
+        if hasattr(ctx.repo, "adquirir_lock_token_shopify")
+        else False
     )
+    try:
+        ctx.secretos.guardar_token_shopify(
+            tienda,
+            client_id,
+            access_token,
+            refresh_token=refresh_token,
+            expires_at=expires_at,
+            refresh_token_expires_at=refresh_expires_at,
+        )
+    finally:
+        if lock_ok and hasattr(ctx.repo, "liberar_lock_token_shopify"):
+            ctx.repo.liberar_lock_token_shopify(tienda, lock_owner)
     ctx.repo.guardar_instalacion(tienda, client_id, info)
     _registrar_prueba_sesion_staging(
         tienda,
@@ -135,7 +150,7 @@ def _instalar(ctx, tienda: str, client_id: str, token_sesion: str) -> dict:
     return ctx.repo.tienda(tienda)
 
 
-def autenticar(ctx, evento: dict) -> tuple[dict, SesionShopify]:
+def autenticar(ctx, evento: dict, *, metodo: str = "", ruta: str = "") -> tuple[dict, SesionShopify]:
     auth = encabezados(evento).get("authorization", "")
     if not auth.lower().startswith("bearer "):
         raise TokenInvalido("falta el token de sesión")
@@ -146,6 +161,27 @@ def autenticar(ctx, evento: dict) -> tuple[dict, SesionShopify]:
         raise d.ErrorPolitica(
             f"La tienda {sesion.tienda} no está autorizada en este entorno.",
             codigo="tienda_no_autorizada",
+            status=403,
+        )
+
+    # Política de operador ANTES de efectos de instalación (preserva staging de solo lectura)
+    if ctx.cfg.operadores_autorizados:
+        if not sesion.operador_sub or sesion.operador_sub not in ctx.cfg.operadores_autorizados:
+            raise d.ErrorPolitica(
+                "El operador autenticado no está autorizado para operar este entorno.",
+                codigo="operador_no_autorizado",
+                status=403,
+            )
+    elif ctx.cfg.entorno == "produccion":
+        if not ctx.cfg.operacion_real_habilitada and metodo == "POST" and ruta == "/api/lotes":
+            raise d.ErrorPolitica(
+                "La operación real está deshabilitada por defecto en este entorno.",
+                codigo="operacion_real_deshabilitada",
+                status=403,
+            )
+        raise d.ErrorPolitica(
+            "No hay operadores autorizados configurados para este entorno productivo.",
+            codigo="operador_no_autorizado",
             status=403,
         )
 
@@ -176,22 +212,32 @@ def _csp_frame_ancestors(ctx, evento: dict) -> str:
 
 
 def _vista_tienda(t: dict) -> dict:
-    return {
+    vista = {
         k: t.get(k)
         for k in ("tienda", "nombre", "url_publica", "moneda", "scopes", "logo_url", "color",
                   "pey_conectada", "adeudo", "instalacion_activa")
     }
+    vista["marca_version"] = int(t.get("marca_version") or 0)
+    vista["diseno"] = dismod.diseno_desde_tienda(t)
+    return vista
 
 
 def _vista_lote(lote: dict) -> dict:
-    return {
+    vista = {
         k: lote.get(k)
         for k in (
             "lote_id", "modo", "estado", "n", "total", "tarifa", "tarifa_por_tarjeta",
             "monto_cobro", "metodo", "creado", "pagado", "emitido_en", "emision_ms",
             "num_ref", "alerta", "comprador", "trabajo_pendiente", "entorno",
+            "diseno_version", "marca_version_origen", "dedicatoria",
         )
     }
+    if lote.get("diseno"):
+        try:
+            vista["diseno"] = dismod.normalizar_diseno(lote["diseno"])
+        except ValueError:
+            vista["diseno"] = lote["diseno"]
+    return vista
 
 
 def _manejar_desinstalacion(ctx, evento: dict) -> dict:
@@ -212,31 +258,64 @@ def _manejar_desinstalacion(ctx, evento: dict) -> dict:
     return json_resp(200, {"resultado": "desinstalacion_registrada"})
 
 
+class _ConflictoSesionDemo(Exception):
+    """Conflicto de versión optimista al guardar la sesión de demostración en DynamoDB."""
+
+
 def _manejar_demo_publica(ctx, evento: dict, metodo: str, ruta: str) -> dict:
-    """Ejecuta la demo interactiva pública aislada en `entorno=simulacion` (DynamoDB por sesión)."""
+    """Ejecuta la demo interactiva pública aislada en `entorno=simulacion` (DynamoDB con TTL y versión).
+
+    Ante conflicto de versión (ConditionalCheckFailedException), recarga la sesión y reintenta de forma
+    acotada (hasta 3 intentos). Si el conflicto persiste, responde 409 en vez de confirmar una escritura
+    que no quedó persistida.
+    """
     from urllib.parse import urlencode
+
+    from botocore.exceptions import ClientError
 
     from ..servidor_local import SesionDemo, crear_app_wsgi_o_handler
     from . import comun as h_comun
 
     tabla = ctx.repo.t
+    version_leida: dict[str, int] = {}
 
     def cargar(sid: str) -> SesionDemo | None:
-        item = tabla.get_item(Key={"PK": f"DEMO_SESION#{sid}", "SK": "ESTADO"}).get("Item")
+        item = tabla.get_item(Key={"PK": f"DEMO_SESION#{sid}", "SK": "ESTADO"}, ConsistentRead=True).get("Item")
         if not item or not item.get("payload"):
             return None
+        ttl_val = int(item.get("ttl") or 0)
+        if ttl_val and ttl_val < int(time.time()):
+            return None
         try:
+            version_leida[sid] = int(item.get("version") or 0)
             return SesionDemo.desde_estado(json.loads(item["payload"]))
         except Exception:  # noqa: BLE001
             return None
 
     def guardar(sesion: SesionDemo) -> None:
-        tabla.put_item(Item={
+        prev_ver = version_leida.get(sesion.sid, 0)
+        nuevo_ver = prev_ver + 1
+        estado_json = json.dumps(sesion.exportar_estado(), ensure_ascii=False)
+        item = {
             "PK": f"DEMO_SESION#{sesion.sid}",
             "SK": "ESTADO",
+            "version": nuevo_ver,
+            "ttl": int(time.time()) + 86400,
             "actualizado": ahora_iso(),
-            "payload": json.dumps(sesion.exportar_estado(), ensure_ascii=False),
-        })
+            "payload": estado_json,
+        }
+        kwargs: dict = {"Item": item}
+        if prev_ver > 0:
+            kwargs["ConditionExpression"] = "attribute_not_exists(PK) OR version = :prev"
+            kwargs["ExpressionAttributeValues"] = {":prev": prev_ver}
+        try:
+            tabla.put_item(**kwargs)
+            version_leida[sesion.sid] = nuevo_ver
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                log.warning({"evento": "demo_sesion_conflicto_concurrente", "sid": sesion.sid})
+                raise _ConflictoSesionDemo(sesion.sid) from None
+            raise
 
     h = encabezados(evento)
     if not h.get("cookie") and evento.get("cookies"):
@@ -249,17 +328,32 @@ def _manejar_demo_publica(ctx, evento: dict, metodo: str, ruta: str) -> dict:
 
     qs = query_params(evento)
     raw_target = f"{ruta}?{urlencode(qs)}" if qs else ruta
-    despachar = crear_app_wsgi_o_handler(
-        "demo",
-        cargar_sesion=cargar,
-        guardar_sesion=guardar,
-        cookie_secure=h.get("x-forwarded-proto", "https") == "https",
-    )
+    body_in = cuerpo_bytes(evento)
     prev_ctx = ctx
-    try:
-        status, out_hdrs, body_bytes = despachar(metodo, raw_target, h, cuerpo_bytes(evento))
-    finally:
-        h_comun.fijar_contexto(prev_ctx)
+    status, out_hdrs, body_bytes = 409, {}, b""
+    max_intentos = 3
+    for intento in range(max_intentos):
+        version_leida.clear()
+        despachar = crear_app_wsgi_o_handler(
+            "demo",
+            cargar_sesion=cargar,
+            guardar_sesion=guardar,
+            cookie_secure=h.get("x-forwarded-proto", "https") == "https",
+        )
+        try:
+            status, out_hdrs, body_bytes = despachar(metodo, raw_target, h, body_in)
+            break
+        except _ConflictoSesionDemo:
+            if intento + 1 >= max_intentos:
+                return json_resp(
+                    409,
+                    {
+                        "error": "La sesión de demostración se actualizó en paralelo; vuelve a intentar.",
+                        "codigo": "conflicto_sesion_demo",
+                    },
+                )
+        finally:
+            h_comun.fijar_contexto(prev_ctx)
 
     headers_limpios = dict(out_hdrs)
     cookies_out = []
@@ -280,7 +374,12 @@ def handler(evento, _contexto=None):
     ctx = contexto()
     metodo = evento.get("requestContext", {}).get("http", {}).get("method", "GET")
     ruta = evento.get("rawPath", "/")
-    demo_activo = ctx.cfg.entorno == "simulacion" and os.environ.get("DEMO_HABILITADO", "0").strip() == "1"
+    es_subdespacho_demo = ctx.cfg.tabla == "memoria-demo"
+    demo_activo = (
+        not es_subdespacho_demo
+        and ctx.cfg.entorno == "simulacion"
+        and os.environ.get("DEMO_HABILITADO", "0").strip() == "1"
+    )
 
     if demo_activo and (ruta == "/" or ruta == "/demo" or ruta.startswith("/demo/")):
         return _manejar_demo_publica(ctx, evento, metodo, ruta)
@@ -311,9 +410,13 @@ def handler(evento, _contexto=None):
         }
 
     if metodo == "POST" and ruta == "/webhooks/shopify/uninstalled":
+        if demo_activo:
+            return json_resp(403, {"error": "Ruta comercial bloqueada en entorno de demostración."})
         return _manejar_desinstalacion(ctx, evento)
 
     if metodo == "GET" and ruta.startswith("/app/"):
+        if demo_activo:
+            return html_resp(403, "Ruta comercial bloqueada en entorno de demostración.")
         client_id = ruta.split("/")[2]
         if client_id not in ctx.secretos.apps_shopify():
             return html_resp(404, "App desconocida")
@@ -323,8 +426,11 @@ def handler(evento, _contexto=None):
             "X-Robots-Tag": "noindex, nofollow",
         })
 
+    if demo_activo:
+        return json_resp(403, {"error": "Ruta comercial bloqueada en entorno de demostración. Usa /demo."})
+
     try:
-        tienda, sesion = autenticar(ctx, evento)
+        tienda, sesion = autenticar(ctx, evento, metodo=metodo, ruta=ruta)
     except TokenInvalido as exc:
         return json_resp(401, {"error": str(exc)})
     except d.ErrorPolitica as exc:
@@ -353,11 +459,32 @@ def handler(evento, _contexto=None):
         return json_resp(500, {"error": "Algo falló. Intenta de nuevo."})
 
 
+def _vista_asistente_diseno(ctx, nombre_tienda: str) -> dict | None:
+    """Borrador guardado por MCP (Grok u otro asistente), listo para el panel."""
+    if not hasattr(ctx.repo, "meta_mcp_borrador"):
+        return None
+    meta = ctx.repo.meta_mcp_borrador(nombre_tienda)
+    if not meta:
+        return None
+    fila = ctx.repo.tienda(nombre_tienda) or {"tienda": nombre_tienda}
+    base = dismod.sin_dedicatoria(dismod.diseno_desde_tienda(fila))
+    try:
+        norm = dismod.normalizar_diseno(meta["diseno"], base=base)
+        norm = dismod.referencias_activos_validas(norm, ctx.repo, nombre_tienda)
+    except ValueError:
+        return None
+    return {
+        "origen": "asistente",
+        "actualizado": meta.get("actualizado"),
+        "diseno": norm,
+    }
+
+
 def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
     nombre_tienda = tienda["tienda"]
     if metodo == "GET" and ruta == "/api/estado":
         acum = ctx.repo.tope_acumulado(nombre_tienda)
-        return json_resp(200, {
+        payload = {
             "tienda": _vista_tienda(tienda),
             "entorno": ctx.cfg.entorno,
             "staging_solo_lectura": ctx.cfg.staging_solo_lectura,
@@ -375,21 +502,35 @@ def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
             "modo_vender_habilitado": ctx.cfg.modo_vender_habilitado,
             "qr_habilitado": ctx.cfg.qr_habilitado,
             "emisor": ctx.cfg.emisor,
-        })
+        }
+        asistente = _vista_asistente_diseno(ctx, nombre_tienda)
+        if asistente:
+            payload["asistente_diseno"] = asistente
+        return json_resp(200, payload)
+
+    if metodo == "POST" and ruta == "/api/diseno/asistente/descartar":
+        if hasattr(ctx.repo, "eliminar_mcp_borrador"):
+            ctx.repo.eliminar_mcp_borrador(nombre_tienda)
+        return json_resp(200, {"descartado": True})
 
     if metodo == "POST" and ruta == "/api/vista-previa":
-        res = s.preparar(ctx, datos, tienda=tienda)
+        res = s.preparar(ctx, datos, tienda=tienda, operador_sub=sesion.operador_sub)
         _registrar_prueba_sesion_staging(nombre_tienda, sesion.client_id, vista_previa_ok=True)
         return json_resp(200, res)
 
     if metodo == "POST" and ruta == "/api/lotes":
-        idem_key = encabezados(evento).get("idempotency-key") or datos.get("idempotency_key")
+        idem_key = encabezados(evento).get("idempotency-key")
+        if idem_key is None:
+            idem_key = datos.get("idempotency_key")
         r = s.crear_lote(ctx, tienda, datos, idempotency_key=idem_key, operador_sub=sesion.operador_sub)
         return json_resp(
             200 if r.get("idempotente") else 201,
             {"lote": _vista_lote(r["lote"]), "resumen": r["resumen"], "cobro": r["cobro"],
              "idempotente": bool(r.get("idempotente"))},
         )
+
+    # Autorización centralizada para todas las operaciones administrativas, consultas y entregas
+    s.verificar_acceso_administrativo(ctx, tienda, sesion.operador_sub)
 
     if metodo == "GET" and ruta == "/api/lotes":
         return json_resp(200, {"lotes": [_vista_lote(l) for l in ctx.repo.lotes_de_tienda(nombre_tienda)]})
@@ -435,7 +576,13 @@ def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
                     "Referrer-Policy": "no-referrer",
                     "Content-Disposition": f'attachment; filename="tarjetitas-{lote_id}.csv"',
                 },
-                "body": csv_del_lote(lote, tarjetas, entregas_csv, incluir_codigos=ctx.cfg.exportar_codigos_csv),
+                "body": csv_del_lote(
+                    lote,
+                    tarjetas,
+                    entregas_csv,
+                    incluir_codigos=ctx.cfg.exportar_codigos_csv,
+                    incluir_enlaces=False,
+                ),
             }
         if metodo == "GET" and accion is None:
             por_indice = {e["indice"]: e for e in entregas}
@@ -451,16 +598,76 @@ def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
                 vista.append(fila)
             return json_resp(200, {"lote": _vista_lote(lote), "tarjetas": vista})
 
+    if metodo == "POST" and ruta == "/api/marca/activo":
+        # Subida real (Shopify): el navegador normaliza y re-codifica sin metadatos;
+        # el servidor valida tamaño/firma/formato/dimensiones y guarda el binario
+        # como ítem independiente <= 250 KiB, aislado por tienda. En la demo las
+        # imágenes nunca salen del navegador (ver servidor_local).
+        if ctx.cfg.staging_solo_lectura:
+            raise d.ErrorPolitica("Staging en modo solo lectura.", codigo="staging_solo_lectura", status=403)
+        if ctx.cfg.entorno == "simulacion":
+            raise d.ErrorPolitica(
+                "En la demo las imágenes viven solo en tu navegador; la subida al servidor aplica en Shopify real.",
+                codigo="activo_solo_navegador_demo", status=403,
+            )
+        crudo = datos.get("datos") or datos.get("data") or datos.get("base64") or ""
+        try:
+            validado = validar_activo(crudo, str(datos.get("tipo") or ""))
+        except ActivoInvalido as exc:
+            raise d.ErrorValidacion(str(exc)) from None
+        activo_id = f"{nuevo_id()}{_secrets.token_hex(4)}"
+        ctx.repo.guardar_activo(
+            activo_id, nombre_tienda, validado["tipo"], validado["contenido"],
+            validado["content_type"], validado["ancho"], validado["alto"],
+            marca_version=int(tienda.get("marca_version") or 0),
+        )
+        return json_resp(201, {
+            "activo_id": activo_id, "tipo": validado["tipo"],
+            "content_type": validado["content_type"], "extension": validado["extension"],
+            "ancho": validado["ancho"], "alto": validado["alto"], "bytes": validado["bytes"],
+        })
+
     if metodo == "POST" and ruta == "/api/marca":
         if ctx.cfg.staging_solo_lectura:
             raise d.ErrorPolitica("Staging en modo solo lectura.", codigo="staging_solo_lectura", status=403)
+        if isinstance(datos.get("diseno"), dict):
+            # Marca versionada v1: nombre visible separado del dominio canónico.
+            try:
+                nuevo = dismod.normalizar_diseno(
+                    datos["diseno"],
+                    base=dismod.sin_dedicatoria(dismod.diseno_desde_tienda(tienda)),
+                )
+            except ValueError as exc:
+                raise d.ErrorValidacion(str(exc)) from None
+            nuevo = dismod.sin_dedicatoria(nuevo)
+            nuevo = dismod.referencias_activos_validas(nuevo, ctx.repo, nombre_tienda)
+            logo = str(datos.get("logo_url") or "") if "logo_url" in datos else ""
+            if logo and not logo.startswith("https://"):
+                raise d.ErrorValidacion("El logo debe ser una liga https://")
+            version_marca = int(tienda.get("marca_version") or 0) + 1
+            ctx.repo.guardar_marca(
+                nombre_tienda, logo, nuevo["paleta"][0],
+                nuevo["nombre_visible"] or None, diseno=nuevo, marca_version=version_marca,
+            )
+            return json_resp(200, {"tienda": _vista_tienda(ctx.repo.tienda(nombre_tienda))})
+        # Compatibilidad: clientes antiguos {nombre, color, logo_url}.
+        # Reemplaza el diseño versionado anterior por el derivado legado,
+        # para que _vista_tienda no resucite la marca previa.
         logo = str(datos.get("logo_url") or "")
         color = str(datos.get("color") or "#C84B31")
         if logo and not logo.startswith("https://"):
             raise d.ErrorValidacion("El logo debe ser una liga https://")
         if not COLOR.match(color):
             raise d.ErrorValidacion("El color debe verse como #C84B31")
-        ctx.repo.guardar_marca(nombre_tienda, logo, color, (datos.get("nombre") or "").strip()[:60] or None)
+        nombre_nuevo = (datos.get("nombre") or "").strip()[:60] or None
+        derivado = dismod.diseno_legacy({
+            **tienda, "nombre": nombre_nuevo or tienda.get("nombre"), "color": color, "logo_url": logo,
+        })
+        ctx.repo.guardar_marca(
+            nombre_tienda, logo, color, nombre_nuevo,
+            diseno=dismod.sin_dedicatoria(derivado),
+            marca_version=int(tienda.get("marca_version") or 0) + 1,
+        )
         return json_resp(200, {"tienda": _vista_tienda(ctx.repo.tienda(nombre_tienda))})
 
     if metodo == "POST" and ruta == "/api/pey":

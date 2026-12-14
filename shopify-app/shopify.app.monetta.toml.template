@@ -1,0 +1,24 @@
+# Plantilla Monetta PRODUCCIÓN (monetta.myshopify.com / monetta.mx).
+# Copia a shopify.app.monetta.toml y sustituye API_URL_PROD + CLIENT_ID (no versionar secretos).
+
+client_id = "{{CLIENT_ID}}"
+name = "Monetta · Tarjetas de regalo"
+application_url = "{{API_URL_PROD}}/app/{{CLIENT_ID}}"
+embedded = true
+
+[access_scopes]
+scopes = "write_gift_cards"
+
+[auth]
+redirect_urls = ["{{API_URL_PROD}}/app/{{CLIENT_ID}}"]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/uninstalled"]
+  uri = "{{API_URL_PROD}}/webhooks/shopify/uninstalled"
+
+[build]
+automatically_update_urls_on_dev = false
+include_config_on_deploy = true

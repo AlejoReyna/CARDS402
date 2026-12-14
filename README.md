@@ -25,6 +25,8 @@ Una tienda mexicana quiere premiar a tres clientes frecuentes:
 4. **Reacción automática y tarjetas nativas:** al llegar el webhook firmado (`codi.pn.payment_received`), Tarjetitas valida la firma sobre los bytes originales, cuenta, referencia y monto exacto en centavos, registra el cobro en una transacción atómica de DynamoDB y crea las tres tarjetas nativas con `giftCardCreate` (sin marcar pedidos pagados a mano).
 5. **Entrega asistida por WhatsApp y experiencia móvil:** el comercio obtiene un mensaje personal listo para abrir en WhatsApp o copiar (sin exponer el código completo en la URL). El destinatario abre su enlace individual revocable `/t/{token}`, ve el código enmascarado (`••••`), pulsa **«Revelar código»** y lo usa en el checkout oficial de la tienda.
 
+6. **Marca reconocible por lote:** desde «Diseñar tarjeta» cada comercio ajusta nombre visible, logo, paleta, tipografía, diseño y dedicatoria. El lote guarda una copia inmutable de su diseño; cambiar la marca después no altera lotes anteriores. Detalle y límites en [docs/DISENO_MARCA.md](docs/DISENO_MARCA.md).
+
 ## Confiabilidad financiera y seguridad
 
 - **Entornos y topes separados:** `simulacion`, `staging` y `produccion` tienen stacks, tablas, secretos y permisos aislados. Por defecto ningún entorno mueve dinero ni emite valor real (`OPERACION_REAL_HABILITADA=0`, sin modo de 1 centavo que emita valor completo). El piloto productivo exige habilitación explícita, tienda y operador autorizados, moneda `MXN` y permiso `write_gift_cards` comprobados antes de cobrar, vigencia, topes atómicos por tarjeta/lote/acumulado y apagado de emergencia (`APAGADO_EMERGENCIA=1`).
@@ -70,6 +72,10 @@ Destinatario ◄─ WhatsApp asistido ─ enlace revocable /t/{token} (+ POST /r
 - [docs/MONETTA.md](docs/MONETTA.md): piloto productivo en tienda real, distribución custom y borrador de permiso.
 - [docs/MEDICION_AHORRO.md](docs/MEDICION_AHORRO.md): hoja de medición manual vs. Tarjetitas.
 - [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md): despliegue CDK por entorno y piloto acotado.
+- [docs/RECOPILACION_MCP_DISENO_Y_CLIENTES.md](docs/RECOPILACION_MCP_DISENO_Y_CLIENTES.md): arquitectura MCP, despliegue AWS, panel Shopify y guías por cliente (Antigravity, Gemini, Claude, ChatGPT, Codex, OpenCode, Grok).
+- [docs/INSTALACION_COMERCIO.md](docs/INSTALACION_COMERCIO.md): instalación en cualquier tienda Shopify sin tocar catálogo.
+- [docs/comercios/MONETTA_PRODUCCION.md](docs/comercios/MONETTA_PRODUCCION.md): URL y pasos Monetta producción (`monetta.mx`).
+- [docs/MCP_DISENADOR.md](docs/MCP_DISENADOR.md): referencia rápida del servidor MCP Diseñador.
 - [docs/ENTREGA_PEY_BUILD.md](docs/ENTREGA_PEY_BUILD.md): textos para el formulario (<=500 y <=1,000 palabras).
 - [docs/GUION_VIDEO.md](docs/GUION_VIDEO.md): guion de video (< 3 min).
 - [docs/DECLARACION_COMPONENTES.md](docs/DECLARACION_COMPONENTES.md): declaración de componentes propios y de terceros.

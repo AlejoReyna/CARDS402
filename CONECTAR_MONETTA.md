@@ -107,3 +107,4 @@ Entrega un resumen verificable con:
 4. Estado por paso (1 al 6) y confirmación de `escrituras_comerciales: 0`.
 5. Si corre con servidor + túnel local: que el proceso sigue vivo mientras dure la sesión y cómo detenerlo (`make monetta-stop`) o reiniciarlo.
 6. Recordatorio explícito: **esta conexión no emitió tarjetas ni procesó dinero.**
+7. Si el servidor local arrancó con túnel: ruta del puente MCP para diseño (`mcp_bridge_file` en `.monetta-staging/runtime.json`, típicamente `.monetta-staging/mcp-bridge.json`). Ver [docs/MCP_DISENADOR.md](docs/MCP_DISENADOR.md#prueba-real-en-monetta-staging).

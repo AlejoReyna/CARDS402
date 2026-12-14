@@ -2,12 +2,15 @@ PYTHON := $(shell if [ -x backend/.venv/bin/python ]; then echo backend/.venv/bi
 DEMO_PORT ?= 8765
 MONETTA_CONFIRM ?=
 
-.PHONY: help setup test verify demo monetta-plan monetta-test monetta-connect monetta-stop
+.PHONY: help setup test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion monetta-plan monetta-test monetta-connect monetta-stop
 
 help:
 	@echo "Comandos disponibles en Tarjetitas:"
 	@echo "  make setup           Prepara entorno virtual aislado en backend/.venv"
 	@echo "  make demo            Arranca servidor local en loopback (http://127.0.0.1:$(DEMO_PORT)/demo) sin AWS/Shopify/banco"
+	@echo "  make mcp-disenador   Servidor MCP Diseñador de tarjetas (stdio)"
+	@echo "  make bundle-mcp-lambda  Empaqueta deps de la Lambda MCP (sin Docker)"
+	@echo "  make deploy-mcp-staging Despliega stack staging con MCP (requiere AWS y -c mcp_http_token=...)"
 	@echo "  make test            Ejecuta pytest completo, monetta-plan, monetta-test y síntesis CDK offline"
 	@echo "  make monetta-plan    Diagnóstico offline de conexión a Monetta staging (sin red ni credenciales)"
 	@echo "  make monetta-test    Ensaya el conector de staging con adaptadores simulados y red bloqueada"
@@ -37,17 +40,36 @@ demo: setup
 	@echo "Tarjetitas demo local en http://127.0.0.1:$(DEMO_PORT)/demo (Ctrl+C para detener)"
 	@PYTHONPATH=backend/src backend/.venv/bin/python -m tarjetitas.servidor_local --modo demo --host 127.0.0.1 --port $(DEMO_PORT)
 
+mcp-disenador: setup
+	@PYTHONPATH=backend/src backend/.venv/bin/python -m tarjetitas.mcp_disenador
+
+bundle-mcp-lambda: setup
+	@bash scripts/bundle_mcp_lambda.sh
+
+deploy-mcp-staging: bundle-mcp-lambda
+	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN en el entorno (secreto Bearer del MCP HTTP)"; exit 1)
+	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=staging -c mcp_http_token="$(MCP_HTTP_TOKEN)" --require-approval never
+
+# Monetta / comercios: stack producción para instalar app (sin cobro ni emisión real por defecto)
+deploy-produccion-instalacion: bundle-mcp-lambda
+	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN (ej. .tarjetitas-local/mcp-produccion-http-token)"; exit 1)
+	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=produccion \
+		-c tiendas_autorizadas="$${TIENDAS_AUTORIZADAS:-monetta-2.myshopify.com}" \
+		-c mcp_http_token="$(MCP_HTTP_TOKEN)" --require-approval never
+
 test: setup
-	@echo "==> 1/4 pytest (backend)"
-	@cd backend && .venv/bin/pytest -q
+	@echo "==> 1/4 pytest (backend + Playwright C1/C2)"
+	@cd backend && .venv/bin/python -c "import playwright.sync_api" 2>/dev/null || { echo "ERROR: falta playwright en backend/.venv"; exit 1; }
+	@cd backend && EXIGIR_PLAYWRIGHT=1 .venv/bin/pytest -q
 	@echo "==> 2/4 monetta-plan (offline)"
 	@$(PYTHON) scripts/monetta_connector.py plan >/dev/null
 	@echo "==> 3/4 monetta-test (simulado, red bloqueada)"
 	@$(PYTHON) scripts/monetta_connector.py test >/dev/null
 	@echo "==> 4/4 CDK synth offline (simulacion, staging, produccion)"
-	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=simulacion
-	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=staging
-	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=produccion
+	@$(MAKE) bundle-mcp-lambda
+	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=simulacion -c mcp_http_token=synth-local
+	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=staging -c mcp_http_token=synth-local
+	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=produccion -c mcp_http_token=synth-local
 	@echo "Todas las verificaciones pasaron."
 
 verify: test
