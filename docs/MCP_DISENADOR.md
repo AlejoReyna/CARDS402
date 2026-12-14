@@ -137,6 +137,21 @@ En chatgpt.com/plugins: **+** → «Add custom MCP server» → esa URL → «No
 - El token interno `MCP_HTTP_TOKEN` **nunca** se acepta en la URL (responde 401).
 - El token en la URL queda visible en la configuración de ChatGPT y puede aparecer en registros. Solo da acceso a las herramientas de diseño de esa tienda. Revócalo al terminar con `scripts/comercios.py token-mcp --entorno produccion --tienda <dominio> --revocar`.
 
+## Grok Bot con la tienda de un comercio
+
+Grok Bot (app de escritorio de xAI) sí manda encabezados propios, así que no hace falta poner el token en la URL:
+
+1. **Connect apps** en la barra lateral → hasta abajo, **Add a custom connector**.
+2. Nombre `Cards402`, tipo remoto HTTPS, URL `https://{ID}.execute-api.us-east-2.amazonaws.com/mcp`.
+3. Encabezado `Authorization` con valor `Bearer TOKEN_DE_LA_TIENDA` (el que da `scripts/comercios.py token-mcp`, nunca `MCP_HTTP_TOKEN`).
+4. **Add plugin** para guardar.
+
+En grok.com/connectors: **New Connector** → **Custom** → URL. Si ahí no aparece la opción de encabezados, usa la URL con `?token=` de la sección de ChatGPT.
+
+- Grok Bot corre en su propia computadora en la nube: el servidor tiene que estar desplegado y ser público (no sirve `localhost`).
+- En un plan de equipo, un administrador puede bloquear servidores MCP propios.
+- Revoca el token al terminar, igual que con ChatGPT.
+
 ## Prueba real en Monetta staging (local)
 
 Con el panel conectado a `monetta-staging.myshopify.com`, el backend local de staging y el MCP pueden compartir **el mismo estado en memoria** vía un puente solo loopback (sin pasar por el túnel HTTPS ni exponer pagos).
