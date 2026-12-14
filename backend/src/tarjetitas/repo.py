@@ -109,6 +109,8 @@ class Repo:
             "creado": str(registro.get("creado") or ahora),
             "actualizado": ahora,
         }
+        if registro.get("mcp_token_hash"):
+            item["mcp_token_hash"] = str(registro["mcp_token_hash"])
         self.t.put_item(Item=item)
         return _limpio(item)
 

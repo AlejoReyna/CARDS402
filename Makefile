@@ -2,10 +2,7 @@ PYTHON := $(shell if [ -x backend/.venv/bin/python ]; then echo backend/.venv/bi
 DEMO_PORT ?= 8765
 MONETTA_CONFIRM ?=
 
-ENTORNO ?= produccion
 REGION ?= us-east-2
-COBRO ?= 0
-EMISION ?= 0
 
 .PHONY: help setup test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
 
@@ -21,8 +18,8 @@ help:
 	@echo "  make monetta-test    Ensaya el conector de staging con adaptadores simulados y red bloqueada"
 	@echo "  make monetta-connect Conecta exclusivamente monetta-staging.myshopify.com (requiere activación explícita)"
 	@echo "  make monetta-stop    Detiene el servidor local de staging y el túnel temporal"
-	@echo "  make comercio-alta   Alta asistida de un comercio en DynamoDB (TIENDA=... CLIENT_ID=...)"
-	@echo "  make comercio-aprobar-operador  Aprueba operador sin DevTools (TIENDA=... [CODIGO=...|SUB=...])"
+	@echo "  make comercio-alta   Alta asistida de un comercio en DynamoDB (ENTORNO=... TIENDA=... CLIENT_ID=...)"
+	@echo "  make comercio-aprobar-operador  Aprueba operador sin DevTools (ENTORNO=... TIENDA=... CODIGO=...|SUB=...)"
 	@echo "  make comercio-solicitudes       Lista solicitudes pendientes de operador (TIENDA=...)"
 	@echo "  make comercio-listar            Lista comercios registrados en DynamoDB"
 
@@ -73,6 +70,7 @@ deploy-produccion-instalacion: bundle-mcp-lambda
 		-c mcp_http_token="$(MCP_HTTP_TOKEN)" --require-approval never
 
 comercio-alta: setup
+	@test -n "$(ENTORNO)" || (echo "Define ENTORNO=staging o ENTORNO=produccion"; exit 1)
 	@test -n "$(TIENDA)" || (echo "Define TIENDA=su-tienda.myshopify.com"; exit 1)
 	@test -n "$(CLIENT_ID)" || (echo "Define CLIENT_ID=<client_id de la app>"; exit 1)
 	@$(PYTHON) scripts/comercios.py alta \
@@ -80,8 +78,8 @@ comercio-alta: setup
 		--region "$(REGION)" \
 		--tienda "$(TIENDA)" \
 		--client-id "$(CLIENT_ID)" \
-		--cobro "$(COBRO)" \
-		--emision "$(EMISION)" \
+		$(if $(COBRO),--cobro "$(COBRO)",) \
+		$(if $(EMISION),--emision "$(EMISION)",) \
 		$(if $(NOMBRE),--nombre "$(NOMBRE)",) \
 		$(if $(OPERADORES),--operador "$(OPERADORES)",) \
 		$(if $(TOPE_TARJETA),--tope-tarjeta "$(TOPE_TARJETA)",) \
@@ -89,6 +87,7 @@ comercio-alta: setup
 		$(if $(TOPE_ACUMULADO),--tope-acumulado "$(TOPE_ACUMULADO)",)
 
 comercio-aprobar-operador: setup
+	@test -n "$(ENTORNO)" || (echo "Define ENTORNO=staging o ENTORNO=produccion"; exit 1)
 	@test -n "$(TIENDA)" || (echo "Define TIENDA=su-tienda.myshopify.com"; exit 1)
 	@$(PYTHON) scripts/comercios.py aprobar-operador \
 		--entorno "$(ENTORNO)" \
@@ -98,6 +97,7 @@ comercio-aprobar-operador: setup
 		$(if $(CODIGO),--codigo "$(CODIGO)",)
 
 comercio-solicitudes: setup
+	@test -n "$(ENTORNO)" || (echo "Define ENTORNO=staging o ENTORNO=produccion"; exit 1)
 	@test -n "$(TIENDA)" || (echo "Define TIENDA=su-tienda.myshopify.com"; exit 1)
 	@$(PYTHON) scripts/comercios.py solicitudes \
 		--entorno "$(ENTORNO)" \
@@ -105,6 +105,7 @@ comercio-solicitudes: setup
 		--tienda "$(TIENDA)"
 
 comercio-listar: setup
+	@test -n "$(ENTORNO)" || (echo "Define ENTORNO=staging o ENTORNO=produccion"; exit 1)
 	@$(PYTHON) scripts/comercios.py listar --entorno "$(ENTORNO)" --region "$(REGION)"
 
 test: setup

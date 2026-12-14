@@ -1,7 +1,9 @@
 """Registro de comercios en DynamoDB, alta asistida y aprobación de operadores sin DevTools."""
 from __future__ import annotations
 
+import hashlib
 import re
+import secrets
 from collections.abc import Iterable
 
 from . import dominio as d
@@ -93,20 +95,20 @@ def dar_de_alta_comercio(
     tienda: str,
     client_id: str,
     nombre: str | None = None,
-    estado: str = "activo",
+    estado: str | None = None,
     operadores: Iterable[str] | None = None,
     tope_tarjeta: int | None = None,
     tope_lote: int | None = None,
     tope_acumulado: int | None = None,
-    cobro_habilitado: bool = False,
-    emision_habilitada: bool = False,
+    cobro_habilitado: bool | None = None,
+    emision_habilitada: bool | None = None,
     preservar_operadores: bool = True,
 ) -> dict:
-    """Da de alta o actualiza el registro de un comercio en DynamoDB (seguro por defecto)."""
+    """Da de alta o actualiza un comercio. Lo que no se indique conserva su valor; si es nuevo, activo y apagado."""
     dom = normalizar_tienda(tienda)
     cid = normalizar_client_id(client_id)
-    est = normalizar_estado(estado)
     actual = repo.comercio(dom, consistente=True)
+    est = normalizar_estado(estado if estado is not None else (actual or {}).get("estado", "activo"))
 
     ops_nuevos = normalizar_operadores(operadores)
     if actual and preservar_operadores:
@@ -128,8 +130,13 @@ def dar_de_alta_comercio(
         "estado": est,
         "operadores": ops,
         "topes": topes,
-        "cobro_habilitado": bool(cobro_habilitado),
-        "emision_habilitada": bool(emision_habilitada),
+        "cobro_habilitado": bool(
+            (actual or {}).get("cobro_habilitado", False) if cobro_habilitado is None else cobro_habilitado
+        ),
+        "emision_habilitada": bool(
+            (actual or {}).get("emision_habilitada", False) if emision_habilitada is None else emision_habilitada
+        ),
+        "mcp_token_hash": (actual or {}).get("mcp_token_hash", ""),
         "creado": (actual or {}).get("creado"),
     }
     guardado = repo.guardar_comercio(registro)
@@ -184,14 +191,12 @@ def aprobar_operador_comercio(
     sub: str | None = None,
     codigo: str | None = None,
 ) -> dict:
-    """Aprueba un operador para el comercio usando sub explícito, código de solicitud o solicitud única."""
+    """Aprueba un operador para el comercio con su sub o con el código de su solicitud."""
     dom = normalizar_tienda(tienda)
     actual = repo.comercio(dom, consistente=True)
     if not actual:
         raise d.ErrorValidacion(f"El comercio {dom} no está registrado. Ejecuta primero el alta del comercio.")
 
-    via = ""
-    op_sub = ""
     if sub is not None and str(sub).strip():
         op_sub = normalizar_operador_sub(sub)
         via = "sub"
@@ -204,21 +209,10 @@ def aprobar_operador_comercio(
         op_sub = normalizar_operador_sub(match["sub"])
         via = "codigo"
     else:
-        solicitudes = repo.solicitudes_operador(dom)
-        if not solicitudes:
-            raise d.ErrorValidacion(
-                f"No hay solicitudes pendientes para {dom}. Pide al operador abrir la app una vez o indica --sub."
-            )
-        if len(solicitudes) > 1:
-            opciones = ", ".join(
-                f"{s.get('codigo_solicitud')} (sub={s.get('sub')})" for s in solicitudes
-            )
-            raise d.ErrorValidacion(
-                f"Hay {len(solicitudes)} solicitudes pendientes para {dom}: {opciones}. "
-                "Indica --codigo o --sub para aprobar una específica."
-            )
-        op_sub = normalizar_operador_sub(solicitudes[0]["sub"])
-        via = "solicitud_unica"
+        raise d.ErrorValidacion(
+            "Indica --codigo (el que la persona ve en su pantalla y te dicta) o --sub. "
+            "No se aprueba una solicitud sin identificarla."
+        )
 
     actualizado = repo.agregar_operador_comercio(dom, op_sub)
     return {"comercio": actualizado, "operador_sub": op_sub, "via": via}
@@ -233,6 +227,48 @@ def revocar_operador_comercio(repo, *, tienda: str, sub: str) -> dict:
         raise d.ErrorValidacion(f"El comercio {dom} no está registrado.")
     actualizado = repo.quitar_operador_comercio(dom, op_sub)
     return {"comercio": actualizado, "operador_sub": op_sub}
+
+
+_PREFIJO_MCP = "ttm_"
+_SUFIJO_TIENDA = ".myshopify.com"
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def emitir_token_mcp(repo, *, tienda: str) -> str:
+    """Genera el token del MCP Diseñador para una sola tienda. Solo se guarda su hash; reemplaza el anterior."""
+    dom = normalizar_tienda(tienda)
+    actual = repo.comercio(dom, consistente=True)
+    if not actual:
+        raise d.ErrorValidacion(f"El comercio {dom} no está registrado. Da de alta primero.")
+    token = f"{_PREFIJO_MCP}{dom.removesuffix(_SUFIJO_TIENDA)}_{secrets.token_hex(24)}"
+    repo.guardar_comercio({**actual, "mcp_token_hash": _hash_token(token)})
+    return token
+
+
+def revocar_token_mcp(repo, *, tienda: str) -> None:
+    dom = normalizar_tienda(tienda)
+    actual = repo.comercio(dom, consistente=True)
+    if not actual:
+        raise d.ErrorValidacion(f"El comercio {dom} no está registrado.")
+    repo.guardar_comercio({**actual, "mcp_token_hash": ""})
+
+
+def tienda_de_token_mcp(repo, token: str) -> str | None:
+    """Tienda a la que da acceso el token, o None si no es válido o el comercio no está activo."""
+    if not token.startswith(_PREFIJO_MCP) or not token.isascii():
+        return None
+    handle, _, aleatorio = token.removeprefix(_PREFIJO_MCP).rpartition("_")
+    dom = f"{handle}{_SUFIJO_TIENDA}"
+    if not handle or not aleatorio or not DOMINIO_TIENDA.match(dom):
+        return None
+    comercio = repo.comercio(dom, consistente=True)
+    if not comercio or comercio.get("estado") != "activo":
+        return None
+    esperado = str(comercio.get("mcp_token_hash") or "")
+    return dom if esperado and secrets.compare_digest(_hash_token(token), esperado) else None
 
 
 def resumen_comercio(repo, tienda: str) -> dict:

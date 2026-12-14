@@ -61,7 +61,7 @@ El comando de conexión real es `make monetta-connect`. Úsalo únicamente bajo 
 
 ## Pendiente: alta asistida para vender a otros comercios
 
-Anotado el 14 de diciembre de 2026. **Sin implementar.** Esta sección describe trabajo futuro y no autoriza a ejecutarlo ni a desplegar.
+Anotado el 14 de diciembre de 2026. Los puntos 1 y 2 están implementados en la rama `alta-asistida`, **sin fusionar ni desplegar**. Los puntos 3 y 4 siguen sin implementar. Esta sección no autoriza a ejecutarlos ni a desplegar.
 
 El objetivo es vender Tarjetitas a cualquier negocio sin ofrecer todavía autoservicio: un solo backend donde cada comercio es un registro que se aprueba a mano. Los límites actuales están en [Instalación en un comercio](docs/INSTALACION_COMERCIO.md).
 

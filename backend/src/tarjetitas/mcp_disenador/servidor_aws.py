@@ -1,4 +1,8 @@
-"""ASGI para API Gateway: MCP streamable HTTP con token Bearer."""
+"""ASGI para API Gateway: MCP streamable HTTP con token Bearer.
+
+MCP_HTTP_TOKEN es interno de Tarjetitas y ve todas las tiendas: no se entrega a comercios.
+A un comercio se le da su propio token (`scripts/comercios.py token-mcp`), limitado a su tienda.
+"""
 from __future__ import annotations
 
 import os
@@ -9,6 +13,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from ..comercios import tienda_de_token_mcp
+from ..handlers.comun import contexto
+from .alcance import TIENDA_DEL_TOKEN
 from .servidor import crear_servidor
 
 
@@ -28,9 +35,16 @@ class _AuthMcpHttp(BaseHTTPMiddleware):
             )
         auth = request.headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        if not token or not secrets.compare_digest(token, esperado):
-            return JSONResponse({"error": "No autorizado"}, status_code=401)
-        return await call_next(request)
+        limite = None
+        if not token or not secrets.compare_digest(token.encode(), esperado.encode()):
+            limite = tienda_de_token_mcp(contexto().repo, token) if token else None
+            if not limite:
+                return JSONResponse({"error": "No autorizado"}, status_code=401)
+        marca = TIENDA_DEL_TOKEN.set(limite)
+        try:
+            return await call_next(request)
+        finally:
+            TIENDA_DEL_TOKEN.reset(marca)
 
 
 def crear_aplicacion_mcp():

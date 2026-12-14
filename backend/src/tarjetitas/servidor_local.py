@@ -108,6 +108,8 @@ class RepoMemoria:
                 "creado": str(registro.get("creado") or prev.get("creado") or ahora),
                 "actualizado": ahora,
             }
+            if registro.get("mcp_token_hash"):
+                item["mcp_token_hash"] = str(registro["mcp_token_hash"])
             self._comercios[nombre_tienda] = copy.deepcopy(item)
             return copy.deepcopy(item)
 
