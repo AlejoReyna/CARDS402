@@ -50,11 +50,17 @@ deploy-mcp-staging: bundle-mcp-lambda
 	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN en el entorno (secreto Bearer del MCP HTTP)"; exit 1)
 	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=staging -c mcp_http_token="$(MCP_HTTP_TOKEN)" --require-approval never
 
-# Monetta / comercios: stack producción para instalar app (sin cobro ni emisión real por defecto)
+# Comercios: stack producción para instalar la app (sin cobro ni emisión real).
+# Sin valores por defecto a propósito. Ver docs/INSTALACION_COMERCIO.md.
+# TIENDAS_AUTORIZADAS: dominios canónicos *.myshopify.com separados por coma (todos, no solo el nuevo).
+# OPERADORES_AUTORIZADOS: `sub` de cada operador; puede ir vacío solo antes de la primera instalación.
 deploy-produccion-instalacion: bundle-mcp-lambda
 	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN (ej. .tarjetitas-local/mcp-produccion-http-token)"; exit 1)
+	@test -n "$(TIENDAS_AUTORIZADAS)" || (echo "Define TIENDAS_AUTORIZADAS=tienda.myshopify.com (dominio canónico)"; exit 1)
+	@test "$(origin OPERADORES_AUTORIZADOS)" != "undefined" || (echo "Define OPERADORES_AUTORIZADOS=<sub> (vacío solo antes de la primera instalación)"; exit 1)
 	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=produccion \
-		-c tiendas_autorizadas="$${TIENDAS_AUTORIZADAS:-monetta-2.myshopify.com}" \
+		-c tiendas_autorizadas="$(TIENDAS_AUTORIZADAS)" \
+		-c operadores_autorizados="$(OPERADORES_AUTORIZADOS)" \
 		-c mcp_http_token="$(MCP_HTTP_TOKEN)" --require-approval never
 
 test: setup

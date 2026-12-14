@@ -358,3 +358,20 @@ def test_movil_una_columna_sin_desbordamiento_y_monto_legible(browser, servidor_
         _sin_errores(errores)
     finally:
         ctx.close()
+
+
+def test_cabecera_sin_logo_muestra_iniciales(browser, servidor_demo):
+    """Tienda recién instalada (sin logo): la cabecera usa iniciales y el panel termina de cargar."""
+    ctx = browser.new_context()
+    try:
+        page = ctx.new_page()
+        errores: list[str] = []
+        page.on("pageerror", lambda err: errores.append(str(err)))
+        page.goto(f"{servidor_demo}/demo", wait_until="networkidle")
+        page.wait_for_function(
+            "document.querySelector('#app-mark-iniciales').textContent.trim().length > 0", timeout=5000
+        )
+        assert "is not a function" not in page.inner_text("body")
+        assert errores == []
+    finally:
+        ctx.close()

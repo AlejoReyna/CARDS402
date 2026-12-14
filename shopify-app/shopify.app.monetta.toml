@@ -1,4 +1,4 @@
-# SOLO PRODUCCIÓN (monetta.mx / monetta-2.myshopify.com). No mezclar con staging.
+# SOLO PRODUCCIÓN (monetta.mx / fakcei-n9.myshopify.com). No mezclar con staging.
 client_id = "6122a03d94f0e81070617ac6e9f71f4b"
 name = "CARDS402"
 application_url = "https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/app/6122a03d94f0e81070617ac6e9f71f4b"

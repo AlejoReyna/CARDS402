@@ -1,4 +1,4 @@
-# Plantilla Monetta PRODUCCIÓN (monetta.myshopify.com / monetta.mx).
+# Plantilla Monetta PRODUCCIÓN (fakcei-n9.myshopify.com / monetta.mx).
 # Copia a shopify.app.monetta.toml y sustituye API_URL_PROD + CLIENT_ID (no versionar secretos).
 
 client_id = "{{CLIENT_ID}}"

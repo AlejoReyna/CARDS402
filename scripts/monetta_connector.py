@@ -38,7 +38,7 @@ if str(BACKEND_SRC) not in sys.path:
 
 TARGET_STORE = "monetta-staging.myshopify.com"
 TARGET_STORE_HANDLE = "monetta-staging"
-FORBIDDEN_STORES = frozenset({"monetta.mx", "monetta.myshopify.com"})
+FORBIDDEN_STORES = frozenset({"monetta.mx", "monetta.myshopify.com", "monetta-2.myshopify.com", "fakcei-n9.myshopify.com"})
 REQUIRED_SCOPES = ("write_gift_cards",)
 EXPECTED_CURRENCY = "MXN"
 SHOPIFY_API_VERSION = "2026-10"
