@@ -83,9 +83,11 @@ jobs:
       - name: Smoke MCP (staging)
         if: inputs.target == 'staging' && vars.STAGING_API_URL != ''
         run: |
-          curl -fsS "${{ vars.STAGING_API_URL }}/health/mcp" | grep -qE '"ok":[[:space:]]*true'
+          respuesta="$(curl -fsS "${{ vars.STAGING_API_URL }}/health/mcp")"
+          grep -qE '"ok":[[:space:]]*true' <<< "$respuesta"
 
       - name: Smoke MCP (producción)
         if: inputs.target == 'produccion-piloto' && vars.PRODUCTION_API_URL != ''
         run: |
-          curl -fsS "${{ vars.PRODUCTION_API_URL }}/health/mcp" | grep -qE '"ok":[[:space:]]*true'
+          respuesta="$(curl -fsS "${{ vars.PRODUCTION_API_URL }}/health/mcp")"
+          grep -qE '"ok":[[:space:]]*true' <<< "$respuesta"
