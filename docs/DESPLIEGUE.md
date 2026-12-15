@@ -8,6 +8,16 @@ Las llaves y secretos viven exclusivamente en AWS Secrets Manager (separados por
 - Cada entorno crea su propia tabla (`tarjetitas-<entorno>`), su propio secreto (`tarjetitas/<entorno>/app`), su prefijo por tienda (`tarjetitas/<entorno>/tienda/`) y su propia HTTP API (`tarjetitas-<entorno>`).
 - **Por defecto ningún entorno habilita cobro real ni emisión real** (`OPERACION_REAL_HABILITADA=0`, `COBRO_REAL_HABILITADO=0`, `EMISION_REAL_HABILITADA=0`, `PILOTO_HABILITADO=0`). Ya no existe ningún modo de 1 centavo que emita tarjetas de valor completo.
 
+## 0. Sitio público CARDS402 (`cards402.xyz`, `/`, `/docs`, `/demo`)
+
+La landing y la documentación **no** están en el stack de producción de Monetta. Se despliegan solo en **`entorno=simulacion`** (API `q1l0zj2lpb…`, dominio opcional `cards402.xyz`). Fusionar un PR a `main` **no** actualiza lo que ve el navegador hasta volver a desplegar esa Lambda.
+
+```bash
+MCP_HTTP_TOKEN="$(cat .tarjetitas-local/mcp-simulacion-http-token)" make deploy-sitio-publico
+```
+
+El dominio **cards402.xyz** ya apunta al API por `scripts/cards402_finalizar_dominio.py`; el deploy habitual **no** vuelve a crear API Gateway DomainName (usa `SITIO_DOMINIO_CDK=1` solo en bootstrap DNS vía CDK). Tras cada merge a `main`, GitHub Actions ejecuta **Deploy sitio público** si cambió `panel/` ([docs/CICD.md](CICD.md)).
+
 ## 1. Staging (`monetta-staging.myshopify.com`)
 
 Para validar el panel embebido en Monetta staging **no necesitas desplegar AWS ni usar llaves de pey**: sigue **[../CONECTAR_MONETTA.md](../CONECTAR_MONETTA.md)** (`make monetta-plan`, `make monetta-test`, y cuando Alexis lo ordene `make monetta-connect`).

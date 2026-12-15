@@ -1,0 +1,101 @@
+# Tras CI verde en main, actualiza TarjetitasSimulacion (/, /docs, /demo, cards402.xyz).
+# No toca producción Monetta. Requiere secrets AWS + MCP_HTTP_TOKEN_SIMULACION (ver docs/CICD.md).
+name: Deploy sitio público
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-sitio-publico
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch'
+        || (
+          github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.head_branch == 'main'
+        )
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+    env:
+      REGION: us-east-2
+      CDK_DEFAULT_REGION: us-east-2
+      AWS_DEFAULT_REGION: us-east-2
+    steps:
+      - name: Checkout (commit probado por CI)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Archivos que afectan el sitio público
+        if: github.event_name == 'workflow_run'
+        id: cambios
+        uses: dorny/paths-filter@v3
+        with:
+          base: ${{ github.event.workflow_run.head_sha }}^
+          ref: ${{ github.event.workflow_run.head_sha }}
+          filters: |
+            sitio:
+              - 'backend/src/tarjetitas/panel/**'
+              - 'backend/src/tarjetitas/handlers/app.py'
+              - 'backend/src/tarjetitas/servidor_local.py'
+              - 'backend/infra/stack.py'
+              - 'backend/src/tarjetitas/mcp_disenador/**'
+              - 'scripts/bundle_mcp_lambda.sh'
+              - 'Makefile'
+              - '.github/workflows/deploy-sitio-publico.yml'
+
+      - name: Sin cambios de sitio (omitir deploy)
+        if: github.event_name == 'workflow_run' && steps.cambios.outputs.sitio != 'true'
+        run: echo "No hubo cambios en panel/stack del sitio público; deploy omitido."
+
+      - name: Python 3.12
+        if: github.event_name == 'workflow_dispatch' || steps.cambios.outputs.sitio == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Node
+        if: github.event_name == 'workflow_dispatch' || steps.cambios.outputs.sitio == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Credenciales AWS
+        if: github.event_name == 'workflow_dispatch' || steps.cambios.outputs.sitio == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-2
+
+      - name: Deploy simulación (cards402.xyz)
+        if: github.event_name == 'workflow_dispatch' || steps.cambios.outputs.sitio == 'true'
+        env:
+          MCP_HTTP_TOKEN: ${{ secrets.MCP_HTTP_TOKEN_SIMULACION }}
+        run: |
+          test -n "$MCP_HTTP_TOKEN" || (echo "Falta secret MCP_HTTP_TOKEN_SIMULACION"; exit 1)
+          make setup deploy-sitio-publico
+
+      - name: Smoke landing
+        if: (github.event_name == 'workflow_dispatch' || steps.cambios.outputs.sitio == 'true') && vars.SITIO_PUBLICO_URL != ''
+        run: |
+          url="${{ vars.SITIO_PUBLICO_URL }}"
+          html="$(curl -fsS "$url/")"
+          grep -q 'caso-monetta\|CARDS402' <<< "$html" || (echo "Landing sin contenido CARDS402 esperado"; exit 1)

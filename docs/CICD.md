@@ -5,9 +5,20 @@ Automatización en [.github/workflows](../.github/workflows/):
 | Workflow | Cuándo | Qué hace |
 |----------|--------|----------|
 | **CI** (`ci.yml`) | Cada PR y push a `main` | `make ci` (= Playwright Chromium + `make test`) |
-| **Deploy AWS** (`deploy.yml`) | Manual (*Actions → Deploy AWS*) | `make deploy-mcp-staging` o `make deploy-produccion-piloto` |
+| **Deploy sitio público** (`deploy-sitio-publico.yml`) | Tras **CI verde** en `main` (solo si cambió panel/stack del sitio) o manual | `make deploy-sitio-publico` → `TarjetitasSimulacion` / [cards402.xyz](https://cards402.xyz) |
+| **Deploy AWS** (`deploy.yml`) | Manual (*Actions → Deploy AWS*) | `sitio-publico`, `staging` o `produccion-piloto` |
 
-No hay deploy automático a producción ni `make monetta-connect` en CI.
+La landing **no** vive en la API de Monetta (`fy9aqt85jk…`). No hay deploy automático a producción piloto ni `make monetta-connect` en CI.
+
+### Bootstrap de secrets (una vez, local)
+
+Con `aws login` y `gh` autenticado:
+
+```bash
+./scripts/github_sync_cicd_secrets.sh AlejoReyna/CARDS402
+```
+
+Copia el `MCP_HTTP_TOKEN` actual de la Lambda de simulación y los tokens locales de staging/producción a secrets del repo. **AWS** (`AWS_ROLE_ARN` u keys) debes crearlos en GitHub a mano u OIDC (abajo).
 
 ## Configurar GitHub
 
@@ -23,6 +34,7 @@ En el repo: **Settings → Environments**
 | Secret | Uso |
 |--------|-----|
 | `MCP_HTTP_TOKEN_STAGING` | Bearer interno MCP en staging (mismo valor que `.tarjetitas-local/mcp-staging-http-token`) |
+| `MCP_HTTP_TOKEN_SIMULACION` | Bearer MCP del stack **simulación** (landing `/`, `/docs`, `/demo` y dominio cards402.xyz) |
 | `MCP_HTTP_TOKEN_PRODUCTION` | Bearer interno MCP en producción |
 | `AWS_ROLE_ARN` | *(recomendado)* Rol IAM para OIDC de GitHub Actions |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Alternativa si aún no usas OIDC |
@@ -31,6 +43,8 @@ En el repo: **Settings → Environments**
 
 | Variable | Ejemplo | Uso |
 |----------|---------|-----|
+| `SITIO_DOMINIO` | `cards402.xyz` | Opcional; dominio CDK en deploy sitio público |
+| `SITIO_PUBLICO_URL` | `https://cards402.xyz` | Smoke opcional del HTML tras deploy automático |
 | `STAGING_API_URL` | `https://zm93rnr8g4.execute-api.us-east-2.amazonaws.com` | Smoke `GET /health/mcp` tras deploy staging |
 | `PRODUCTION_API_URL` | `https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com` | Smoke post-deploy prod |
 | `TIENDAS_AUTORIZADAS_PRODUCTION` | `fakcei-n9.myshopify.com` | Deploy piloto |

@@ -11,6 +11,7 @@ on:
         options:
           - staging
           - produccion-piloto
+          - sitio-publico
 
 concurrency:
   group: deploy-tarjetitas-${{ inputs.target }}
@@ -52,6 +53,14 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-2
+
+      - name: Deploy sitio público (simulación)
+        if: inputs.target == 'sitio-publico'
+        env:
+          MCP_HTTP_TOKEN: ${{ secrets.MCP_HTTP_TOKEN_SIMULACION }}
+        run: |
+          test -n "$MCP_HTTP_TOKEN" || (echo "Falta secret MCP_HTTP_TOKEN_SIMULACION"; exit 1)
+          make setup deploy-sitio-publico
 
       - name: Deploy staging
         if: inputs.target == 'staging'
