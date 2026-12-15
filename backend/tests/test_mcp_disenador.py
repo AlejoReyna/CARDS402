@@ -83,18 +83,25 @@ def bloquear_red_externa(monkeypatch):
     monkeypatch.setattr(socket, "socket", socket_filtrado)
 
 
-def test_superficie_solo_diseno(srv):
+def test_superficie_herramientas_mcp(srv):
     nombres = listar_herramientas_registradas(srv)
     assert nombres == sorted([
+        "autorizar_cobro_codi",
+        "consultar_panel",
+        "consultar_regalo",
+        "cotizar_regalo",
+        "exportar_entregas_csv",
         "generar_fondo",
         "guardar_borrador",
+        "listar_regalos",
         "opciones_diseno",
         "paleta_desde_imagen",
+        "parsear_destinatarios",
         "proponer_diseno",
         "validar_diseno",
         "vista_previa",
     ])
-    prohibidas = ("cobrar", "lote", "emitir", "whatsapp", "codigo", "pey", "shopify")
+    prohibidas = ("emitir", "codigo", "pey", "shopify")
     for n in nombres:
         for p in prohibidas:
             assert p not in n

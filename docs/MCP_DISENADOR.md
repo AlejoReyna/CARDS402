@@ -1,6 +1,6 @@
 # Servidor MCP «Diseñador de tarjetas»
 
-Expone el editor de diseño de Tarjetitas como herramientas MCP para que un LLM (Gemini CLI, Claude, Cursor) **proponga y valide** diseños y genere vistas previas. El servidor **no** crea lotes, cobra, emite tarjetas, revela códigos ni escribe en Shopify.
+Expone el editor de diseño de Tarjetitas como herramientas MCP para que un LLM (Gemini CLI, Claude, Cursor) **proponga y valide** diseños y genere vistas previas. Usa el **mismo backend** que el panel para cotizar, cobrar CoDi (push o QR), listar regalos y exportar entregas. No sustituye la sesión OAuth de Shopify ni sube archivos binarios: el CSV va **pegado como texto**.
 
 > Documentación extendida (arquitectura AWS, staging Monetta, panel `asistente_diseno`, configuración por cliente): [RECOPILACION_MCP_DISENO_Y_CLIENTES.md](./RECOPILACION_MCP_DISENO_Y_CLIENTES.md).
 
@@ -15,6 +15,19 @@ Expone el editor de diseño de Tarjetitas como herramientas MCP para que un LLM 
 | `vista_previa` | PNG con el renderizador del panel, marca **VISTA PREVIA** y `•••• EJEM`. |
 | `generar_fondo` | Solo con `TARJETITAS_MCP_IMAGEN=1`; guarda activo `fondo` tras validar. |
 | `guardar_borrador` | Solo el borrador «Diseño de este lote» en memoria demo; no toca marca ni lotes. |
+
+### Operación (mismo flujo que la app)
+
+| Herramienta | Uso |
+|---|---|
+| `consultar_panel` | Topes, tarifa, `qr_habilitado`, borrador MCP, staging solo lectura. |
+| `parsear_destinatarios` | Valida CSV/TSV pegado (ChatGPT no adjunta archivos). |
+| `cotizar_regalo` | Reparto + tarifa + `cotizacion_token` («Ver reparto y tarifa»). |
+| `autorizar_cobro_codi` | Un cobro CoDi por la tarifa; devuelve `qr_svg` / `qr_string` si aplica. |
+| `listar_regalos` / `consultar_regalo` | Estados, enlaces `/t/...`, mensajes de entrega. |
+| `exportar_entregas_csv` | Contenido del CSV en el resultado (códigos enmascarados por defecto). |
+
+**ChatGPT:** reconecta el plugin MCP tras desplegar; pega destinatarios con `parsear_destinatarios` o `texto_destinatarios` en `cotizar_regalo`. Muestra `qr_svg` al comercio cuando no hay celular de cobro. En AWS, `vista_previa` PNG sigue deshabilitada: usa `cotizar_regalo` (`diseno_aplicado`, `urls_activos`) o `guardar_borrador` + recargar la app.
 
 ## Arranque local
 

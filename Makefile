@@ -4,7 +4,7 @@ MONETTA_CONFIRM ?=
 
 REGION ?= us-east-2
 
-.PHONY: help setup test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
+.PHONY: help setup test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion deploy-produccion-piloto monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
 
 help:
 	@echo "Comandos disponibles en Tarjetitas:"
@@ -13,6 +13,7 @@ help:
 	@echo "  make mcp-disenador   Servidor MCP Diseñador de tarjetas (stdio)"
 	@echo "  make bundle-mcp-lambda  Empaqueta deps de la Lambda MCP (sin Docker)"
 	@echo "  make deploy-mcp-staging Despliega stack staging con MCP (requiere AWS y -c mcp_http_token=...)"
+	@echo "  make deploy-produccion-piloto Producción con piloto CoDi/QR + MCP (ver variables abajo)"
 	@echo "  make test            Ejecuta pytest completo, monetta-plan, monetta-test y síntesis CDK offline"
 	@echo "  make monetta-plan    Diagnóstico offline de conexión a Monetta staging (sin red ni credenciales)"
 	@echo "  make monetta-test    Ensaya el conector de staging con adaptadores simulados y red bloqueada"
@@ -64,10 +65,38 @@ deploy-produccion-instalacion: bundle-mcp-lambda
 	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN (ej. .tarjetitas-local/mcp-produccion-http-token)"; exit 1)
 	@test -n "$(TIENDAS_AUTORIZADAS)" || (echo "Define TIENDAS_AUTORIZADAS=tienda.myshopify.com (dominio canónico)"; exit 1)
 	@test "$(origin OPERADORES_AUTORIZADOS)" != "undefined" || (echo "Define OPERADORES_AUTORIZADOS=<sub> (vacío solo antes de la primera instalación)"; exit 1)
-	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=produccion \
+	@cd backend && CDK_DEFAULT_REGION=$(REGION) AWS_DEFAULT_REGION=$(REGION) PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=produccion \
 		-c tiendas_autorizadas="$(TIENDAS_AUTORIZADAS)" \
 		-c operadores_autorizados="$(OPERADORES_AUTORIZADOS)" \
 		-c mcp_http_token="$(MCP_HTTP_TOKEN)" --require-approval never
+
+# Producción con piloto real (CoDi, emisión, QR) y bundle MCP. No uses deploy-produccion-instalacion
+# después del piloto sin estos flags: dejaría OPERACION_REAL y MCP_HTTP_TOKEN en cero/vacío.
+# PILOTO_VIGENCIA_HASTA: ISO-8601 UTC (ej. 2026-12-31T23:59:59Z).
+# PILOTO_TOPE_* en centavos; por defecto 5000 / 10000 / 10000 (Monetta piloto acotado).
+PILOTO_TOPE_TARJETA ?= 5000
+PILOTO_TOPE_LOTE ?= 10000
+PILOTO_TOPE_ACUMULADO ?= 10000
+
+deploy-produccion-piloto: bundle-mcp-lambda
+	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN=\$$(cat .tarjetitas-local/mcp-produccion-http-token)"; exit 1)
+	@test -n "$(TIENDAS_AUTORIZADAS)" || (echo "Define TIENDAS_AUTORIZADAS=fakcei-n9.myshopify.com"; exit 1)
+	@test "$(origin OPERADORES_AUTORIZADOS)" != "undefined" || (echo "Define OPERADORES_AUTORIZADOS=<sub del operador Shopify>"; exit 1)
+	@test -n "$(PILOTO_VIGENCIA_HASTA)" || (echo "Define PILOTO_VIGENCIA_HASTA=...Z fin del piloto (UTC)"; exit 1)
+	@cd backend && CDK_DEFAULT_REGION=$(REGION) AWS_DEFAULT_REGION=$(REGION) PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=produccion \
+		-c tiendas_autorizadas="$(TIENDAS_AUTORIZADAS)" \
+		-c operadores_autorizados="$(OPERADORES_AUTORIZADOS)" \
+		-c mcp_http_token="$(MCP_HTTP_TOKEN)" \
+		-c operacion_real_habilitada=1 \
+		-c cobro_real_habilitado=1 \
+		-c emision_real_habilitada=1 \
+		-c piloto_habilitado=1 \
+		-c piloto_vigencia_hasta="$(PILOTO_VIGENCIA_HASTA)" \
+		-c qr_habilitado=1 \
+		-c tope_tarjeta_centavos=$(PILOTO_TOPE_TARJETA) \
+		-c tope_lote_centavos=$(PILOTO_TOPE_LOTE) \
+		-c tope_acumulado_centavos=$(PILOTO_TOPE_ACUMULADO) \
+		--require-approval never
 
 comercio-alta: setup
 	@test -n "$(ENTORNO)" || (echo "Define ENTORNO=staging o ENTORNO=produccion"; exit 1)
