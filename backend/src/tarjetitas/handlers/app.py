@@ -43,6 +43,10 @@ def _leer_asset(nombre: str) -> tuple[str, str] | None:
         "tema.css": "text/css; charset=utf-8",
         "textos.js": "application/javascript; charset=utf-8",
         "panel.js": "application/javascript; charset=utf-8",
+        "sitio.css": "text/css; charset=utf-8",
+        "sitio.js": "application/javascript; charset=utf-8",
+        "landing.js": "application/javascript; charset=utf-8",
+        "docs.js": "application/javascript; charset=utf-8",
     }
     if nombre not in permitidos:
         return None
@@ -438,7 +442,13 @@ def handler(evento, _contexto=None):
         and os.environ.get("DEMO_HABILITADO", "0").strip() == "1"
     )
 
-    if demo_activo and (ruta == "/" or ruta == "/demo" or ruta.startswith("/demo/")):
+    if demo_activo and (
+        ruta == "/"
+        or ruta == "/docs"
+        or ruta.startswith("/docs/")
+        or ruta == "/demo"
+        or ruta.startswith("/demo/")
+    ):
         return _manejar_demo_publica(ctx, evento, metodo, ruta)
 
     if metodo == "GET" and ruta == "/api/salud":

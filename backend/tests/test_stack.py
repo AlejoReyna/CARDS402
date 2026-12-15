@@ -46,13 +46,32 @@ def test_stack_separa_entornos_y_bloquea_operacion_real_por_defecto(entorno):
     ):
         t.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": ruta})
     if entorno == "simulacion":
-        t.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": "GET /demo"})
+        for ruta_demo in ("GET /", "GET /docs", "GET /docs/{proxy+}", "GET /demo"):
+            t.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": ruta_demo})
     else:
         rutas_demo = [
             r for r in t.find_resources("AWS::ApiGatewayV2::Route").values()
-            if r["Properties"]["RouteKey"] == "GET /demo"
+            if r["Properties"]["RouteKey"] in ("GET /", "GET /docs", "GET /docs/{proxy+}", "GET /demo")
         ]
         assert rutas_demo == []
+
+
+def test_stack_opcional_dominio_sitio_publico_en_simulacion():
+    app = cdk.App(context={"entorno": "simulacion", "sitio_dominio": "cards402.xyz"})
+    t = Template.from_stack(
+        TarjetitasStack(app, "PruebaSitio",
+                        env=cdk.Environment(account="123456789012", region="us-east-2"))
+    )
+    t.resource_count_is("AWS::Route53::HostedZone", 1)
+    t.resource_count_is("AWS::CertificateManager::Certificate", 1)
+    t.resource_count_is("AWS::ApiGatewayV2::DomainName", 2)
+    t.resource_count_is("AWS::ApiGatewayV2::ApiMapping", 2)
+
+
+def test_stack_rechaza_dominio_sitio_sin_demo():
+    app = cdk.App(context={"entorno": "produccion", "sitio_dominio": "cards402.xyz"})
+    with pytest.raises(ValueError, match="sitio_dominio"):
+        TarjetitasStack(app, "PruebaSitioProd", env=cdk.Environment(account="123456789012", region="us-east-2"))
 
 
 def test_stack_rechaza_orden_borrador_sin_habilitacion_explicita():
