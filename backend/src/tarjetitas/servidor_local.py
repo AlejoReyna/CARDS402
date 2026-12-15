@@ -625,7 +625,9 @@ class PeyDemoSimulado:
 
     def cobrar(self, **kw) -> Cobro:
         self.contador += 1
-        return Cobro("push", f"tx-demo-{self.contador:04d}-{secrets.token_hex(3)}")
+        if kw.get("telefono"):
+            return Cobro("push", f"tx-demo-{self.contador:04d}-{secrets.token_hex(3)}")
+        return Cobro("qr", f"qr-demo-{self.contador:04d}", "00020101021226DEMO-CODI-QR")
 
     def consultar_transaccion(self, transaction_id: str) -> dict | None:
         return {"id": transaction_id, "status": "PENDING"}
@@ -890,6 +892,81 @@ class SesionDemo:
         return s_demo
 
 
+def construir_contexto_demo_mcp(repo: RepoMemoria) -> s.Contexto:
+    """Contexto de cobro simulado para MCP stdio local (mismo Repo que el almacén MCP)."""
+    pey = PeyDemoSimulado()
+    shopify = ShopifyDemoSimulado()
+    whsec = "whsec_" + base64.b64encode(secrets.token_bytes(24)).decode()
+    secretos = SecretosMemoria(
+        apps={DEMO_CLIENT_ID: DEMO_CLIENT_SECRET},
+        whsec=whsec,
+        llave_codigos=secrets.token_hex(32),
+    )
+    cfg = Config(
+        entorno="simulacion",
+        tabla="memoria-mcp",
+        secreto_app="memoria-mcp",
+        prefijo_secretos_tienda="memoria-mcp/",
+        tarifa_centavos=1500,
+        max_tarjetas=50,
+        min_centavos=100,
+        tope_tarjeta_centavos=50_000,
+        tope_lote_centavos=100_000,
+        tope_acumulado_centavos=500_000,
+        emisor="giftcard_api",
+        shopify_api_version="2026-10",
+        pey_base_url="http://127.0.0.1.invalid",
+        moneda="MXN",
+        emisor_function="",
+        base_url_publica="http://127.0.0.1:8765",
+        operacion_real_habilitada=False,
+        cobro_real_habilitado=False,
+        emision_real_habilitada=False,
+        staging_solo_lectura=False,
+        piloto_habilitado=False,
+        apagado_emergencia=False,
+        tiendas_autorizadas=(DEMO_TIENDA,),
+        modo_vender_habilitado=False,
+        qr_habilitado=True,
+        plan_b_habilitado=False,
+    )
+    if not repo.tienda(DEMO_TIENDA):
+        repo.guardar_instalacion(
+            DEMO_TIENDA,
+            DEMO_CLIENT_ID,
+            {"nombre": DEMO_NOMBRE_TIENDA, "url_publica": DEMO_URL_TIENDA, "moneda": "MXN", "scopes": ["write_gift_cards"]},
+        )
+    secretos.guardar_token_shopify(DEMO_TIENDA, DEMO_CLIENT_ID, "shpat_demo_sin_valor")
+
+    from tarjetitas.handlers import emisor as h_emisor
+
+    ctx_holder: list[s.Contexto | None] = [None]
+
+    def invocar_emisor_sync(lote_id: str) -> None:
+        h_comun.fijar_contexto(ctx_holder[0])
+        try:
+            h_emisor.handler({"lote_id": lote_id})
+        finally:
+            h_comun.fijar_contexto(None)
+
+    ctx_holder[0] = s.Contexto(
+        cfg=cfg,
+        repo=repo,
+        secretos=secretos,
+        fabrica_pey=pey,
+        fabrica_emisor=shopify,
+        invocar_emisor=invocar_emisor_sync,
+        intercambio=lambda *_a, **_k: {"access_token": "shpat_demo_sin_valor", "scope": "write_gift_cards"},
+        info_tienda=lambda *_a, **_k: {
+            "nombre": DEMO_NOMBRE_TIENDA,
+            "url_publica": DEMO_URL_TIENDA,
+            "moneda": "MXN",
+            "scopes": ["write_gift_cards"],
+        },
+    )
+    return ctx_holder[0]
+
+
 _CTX_LOCK = threading.Lock()
 
 
@@ -1006,8 +1083,38 @@ def crear_app_wsgi_o_handler(
             return resp["statusCode"], resp.get("headers", {}), resp.get("body", "").encode("utf-8")
 
         # ------------------------ MODO DEMO ------------------------
-        if ruta == "/":
-            return 302, {"Location": "/demo"}, b""
+        if metodo in ("GET", "HEAD") and ruta == "/":
+            html_body = (PANEL_DIR / "landing.html").read_text(encoding="utf-8")
+            return 200, {
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+            }, html_body.encode("utf-8")
+
+        if metodo in ("GET", "HEAD") and (ruta == "/docs" or ruta.startswith("/docs/")):
+            rutas_docs_validas = {
+                "/docs",
+                "/docs/introduccion",
+                "/docs/arquitectura",
+                "/docs/instalacion-comercio",
+                "/docs/diseno-marca",
+                "/docs/mcp/herramientas",
+                "/docs/mcp/local",
+                "/docs/mcp/puente-monetta",
+                "/docs/mcp/aws",
+                "/docs/mcp/panel-shopify",
+                "/docs/mcp/clientes",
+                "/docs/mcp/limites",
+                "/docs/evidencias",
+            }
+            norm_docs = ruta.rstrip("/") or "/docs"
+            status_docs = 200 if norm_docs in rutas_docs_validas else 404
+            html_body = (PANEL_DIR / "docs.html").read_text(encoding="utf-8")
+            return status_docs, {
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+            }, html_body.encode("utf-8")
 
         if metodo == "GET" and ruta == "/api/salud":
             return 200, {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}, json.dumps({

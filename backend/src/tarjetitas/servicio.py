@@ -90,10 +90,34 @@ def topes_efectivos(ctx: Contexto, nombre_tienda: str | None = None) -> dict[str
     return {"tarjeta": tarjeta, "lote": lote, "acumulado": acumulado}
 
 
+def _mcp_comercio_autorizado(nombre_tienda: str, operador_sub: str) -> bool:
+    """Token MCP por comercio: mismo aislamiento que el panel sin listar subs de Shopify."""
+    if operador_sub != "mcp:comercio":
+        return False
+    try:
+        from .mcp_disenador.alcance import MCP_OPERADOR_SUB, TIENDA_DEL_TOKEN
+
+        if operador_sub != MCP_OPERADOR_SUB:
+            return False
+        limite = TIENDA_DEL_TOKEN.get()
+        return limite is not None and limite == nombre_tienda
+    except Exception:
+        return False
+
+
 def verificar_acceso_administrativo(ctx: Contexto, tienda: dict, operador_sub: str = "") -> None:
     """Autorización centralizada de operador/tienda para operaciones administrativas sensibles."""
     cfg = ctx.cfg
     nombre_tienda = (tienda.get("tienda") or "").lower()
+    if _mcp_comercio_autorizado(nombre_tienda, operador_sub):
+        comercio = _comercio_de_tienda(ctx, nombre_tienda)
+        if comercio is not None and comercio.get("estado") != "activo":
+            raise d.ErrorPolitica(
+                f"El comercio {nombre_tienda or '(desconocido)'} no está activo en este entorno.",
+                codigo="tienda_no_autorizada",
+                status=403,
+            )
+        return
     client_id_tienda = str(tienda.get("client_id") or "").strip()
     comercio = _comercio_de_tienda(ctx, nombre_tienda)
 
