@@ -4,7 +4,7 @@ MONETTA_CONFIRM ?=
 
 REGION ?= us-east-2
 
-.PHONY: help setup test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion deploy-produccion-piloto monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
+.PHONY: help setup ci test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion deploy-produccion-piloto monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
 
 help:
 	@echo "Comandos disponibles en Tarjetitas:"
@@ -14,6 +14,7 @@ help:
 	@echo "  make bundle-mcp-lambda  Empaqueta deps de la Lambda MCP (sin Docker)"
 	@echo "  make deploy-mcp-staging Despliega stack staging con MCP (requiere AWS y -c mcp_http_token=...)"
 	@echo "  make deploy-produccion-piloto Producción con piloto CoDi/QR + MCP (ver variables abajo)"
+	@echo "  make ci              Igual que GitHub Actions CI (Playwright + make test)"
 	@echo "  make test            Ejecuta pytest completo, monetta-plan, monetta-test y síntesis CDK offline"
 	@echo "  make monetta-plan    Diagnóstico offline de conexión a Monetta staging (sin red ni credenciales)"
 	@echo "  make monetta-test    Ensaya el conector de staging con adaptadores simulados y red bloqueada"
@@ -136,6 +137,10 @@ comercio-solicitudes: setup
 comercio-listar: setup
 	@test -n "$(ENTORNO)" || (echo "Define ENTORNO=staging o ENTORNO=produccion"; exit 1)
 	@$(PYTHON) scripts/comercios.py listar --entorno "$(ENTORNO)" --region "$(REGION)"
+
+ci: setup
+	@backend/.venv/bin/playwright install chromium
+	@$(MAKE) test
 
 test: setup
 	@echo "==> 1/4 pytest (backend + Playwright C1/C2)"
