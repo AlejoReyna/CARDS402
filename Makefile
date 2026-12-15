@@ -143,6 +143,8 @@ ci: setup
 	@$(MAKE) test
 
 test: setup
+	@echo "==> Bundle MCP Lambda (requerido por las pruebas del stack)"
+	@$(MAKE) bundle-mcp-lambda
 	@echo "==> 1/4 pytest (backend + Playwright C1/C2)"
 	@cd backend && .venv/bin/python -c "import playwright.sync_api" 2>/dev/null || { echo "ERROR: falta playwright en backend/.venv"; exit 1; }
 	@cd backend && EXIGIR_PLAYWRIGHT=1 .venv/bin/pytest -q
@@ -151,7 +153,6 @@ test: setup
 	@echo "==> 3/4 monetta-test (simulado, red bloqueada)"
 	@$(PYTHON) scripts/monetta_connector.py test >/dev/null
 	@echo "==> 4/4 CDK synth offline (simulacion, staging, produccion)"
-	@$(MAKE) bundle-mcp-lambda
 	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=simulacion -c mcp_http_token=synth-local
 	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=staging -c mcp_http_token=synth-local
 	@cd backend && PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 synth -q -c entorno=produccion -c mcp_http_token=synth-local

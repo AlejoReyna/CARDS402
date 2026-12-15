@@ -30,5 +30,8 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Shopify CLI (diagnóstico local de monetta-plan)
+        run: npm install --global @shopify/cli@5.2.4
+
       - name: Suite completa
         run: make ci
