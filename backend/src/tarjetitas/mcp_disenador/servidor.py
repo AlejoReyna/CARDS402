@@ -13,6 +13,15 @@ from ..activos import ActivoInvalido, validar_activo
 from .almacen import TiendaNoAutorizada, obtener_almacen
 from .imagen import obtener_proveedor, recodificar_fondo, rechazar_prompt_inseguro
 from .paleta import paleta_desde_base64, paleta_desde_bytes
+from .destinatarios_texto import parsear_destinatarios_texto
+from .operacion import (
+    autorizar_cobro_codi,
+    consultar_panel,
+    consultar_regalo,
+    cotizar_regalo,
+    exportar_entregas_csv,
+    listar_regalos,
+)
 from .previa import generar_png_previa
 
 _HERRAMIENTAS_PERMITIDAS = frozenset({
@@ -23,6 +32,13 @@ _HERRAMIENTAS_PERMITIDAS = frozenset({
     "vista_previa",
     "generar_fondo",
     "guardar_borrador",
+    "consultar_panel",
+    "parsear_destinatarios",
+    "cotizar_regalo",
+    "autorizar_cobro_codi",
+    "listar_regalos",
+    "consultar_regalo",
+    "exportar_entregas_csv",
 })
 
 _NAVIDEÑA = re.compile(r"navid|fiesta|invierno|diciembre|nochebuena", re.I)
@@ -106,9 +122,14 @@ def crear_servidor() -> MCPServer:
     mcp = MCPServer(
         "tarjetitas-disenador",
         instructions=(
-            "Diseño de tarjetas de regalo Tarjetitas (solo presentación). "
-            "Lee primero opciones_diseno. La IA solo propone: valida con validar_diseno o proponer_diseno. "
-            "Sin pagos, emisión ni códigos."
+            "Tarjetitas CARDS402: diseño y flujo de regalo en lote como la app Shopify embebida. "
+            "Diseño: opciones_diseno → proponer_diseno/validar_diseno → guardar_borrador → el comercio recarga la app. "
+            "Operación: consultar_panel → parsear_destinatarios (pega CSV/TSV, no subas archivo) → "
+            "cotizar_regalo (obligatorio antes del cobro) → autorizar_cobro_codi con cotizacion_token e idempotency_key. "
+            "Tras emisión: consultar_regalo (enlaces y mensajes) y exportar_entregas_csv. "
+            "Si cobro sin celular y qr_habilitado, devuelve qr_svg y qr_string para CoDi. "
+            "vista_previa PNG requiere Playwright (local); en AWS usa cotizar_regalo + urls_activos. "
+            "El saldo de tarjetas lo respalda la tienda; el cargo CoDi es solo la tarifa del lote."
         ),
     )
 
@@ -316,6 +337,85 @@ def crear_servidor() -> MCPServer:
             "marca_version": int((almacen.repo.tienda(t) or {}).get("marca_version") or 0),
             "nota": "Marca guardada y lotes existentes no se modificaron.",
         }
+
+    @mcp.tool(name="consultar_panel")
+    def consultar_panel_tool(tienda: str) -> dict:
+        """Estado del comercio: topes, tarifa, QR CoDi, borrador MCP y si staging es solo lectura."""
+        return consultar_panel(tienda)
+
+    @mcp.tool(name="parsear_destinatarios")
+    def parsear_destinatarios_tool(texto: str) -> dict:
+        """Valida filas pegadas (nombre, WhatsApp, correo opcional, importe opcional). Para ChatGPT: pega el CSV como texto."""
+        return parsear_destinatarios_texto(texto)
+
+    @mcp.tool(name="cotizar_regalo")
+    def cotizar_regalo_tool(
+        tienda: str,
+        n: int,
+        total: str,
+        reparto: str = "iguales",
+        montos: list[str] | None = None,
+        destinatarios: list[dict] | None = None,
+        texto_destinatarios: str | None = None,
+        diseno: dict | None = None,
+        telefono_pago: str = "",
+    ) -> dict:
+        """Calcula reparto, tarifa y cotizacion_token (equivale a «Ver reparto y tarifa» del panel)."""
+        return cotizar_regalo(
+            tienda,
+            n=n,
+            total=total,
+            reparto=reparto,
+            montos=montos,
+            destinatarios=destinatarios,
+            texto_destinatarios=texto_destinatarios,
+            diseno=diseno,
+            telefono_pago=telefono_pago,
+        )
+
+    @mcp.tool(name="autorizar_cobro_codi")
+    def autorizar_cobro_codi_tool(
+        tienda: str,
+        n: int,
+        total: str,
+        cotizacion_token: str,
+        idempotency_key: str,
+        reparto: str = "iguales",
+        montos: list[str] | None = None,
+        destinatarios: list[dict] | None = None,
+        texto_destinatarios: str | None = None,
+        diseno: dict | None = None,
+        telefono_pago: str = "",
+    ) -> dict:
+        """Crea el regalo y solicita el único push o QR CoDi por la tarifa (no el saldo). Exige cotizar_regalo antes."""
+        return autorizar_cobro_codi(
+            tienda,
+            n=n,
+            total=total,
+            cotizacion_token=cotizacion_token,
+            idempotency_key=idempotency_key,
+            reparto=reparto,
+            montos=montos,
+            destinatarios=destinatarios,
+            texto_destinatarios=texto_destinatarios,
+            diseno=diseno,
+            telefono_pago=telefono_pago,
+        )
+
+    @mcp.tool(name="listar_regalos")
+    def listar_regalos_tool(tienda: str) -> dict:
+        """Lista regalos (lotes) del comercio con estados y referencias."""
+        return listar_regalos(tienda)
+
+    @mcp.tool(name="consultar_regalo")
+    def consultar_regalo_tool(tienda: str, regalo_id: str) -> dict:
+        """Detalle de un regalo emitido: tarjetas, enlaces /t/..., mensajes para entrega asistida y QR pendiente si aplica."""
+        return consultar_regalo(tienda, regalo_id)
+
+    @mcp.tool(name="exportar_entregas_csv")
+    def exportar_entregas_csv_tool(tienda: str, regalo_id: str) -> dict:
+        """Devuelve el CSV de entregas en texto (sin adjunto). Códigos enmascarados por defecto."""
+        return exportar_entregas_csv(tienda, regalo_id)
 
     # Garantía de superficie mínima en pruebas
     mcp._herramientas_permitidas = _HERRAMIENTAS_PERMITIDAS  # type: ignore[attr-defined]

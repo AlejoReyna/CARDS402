@@ -30,14 +30,26 @@ https://{ID}.execute-api.us-east-2.amazonaws.com/app/{CLIENT_ID}
 
 Mismos pasos que [INSTALACION_COMERCIO.md](../INSTALACION_COMERCIO.md), con:
 
+Primera instalación (sin cobro ni emisión):
+
 ```bash
-make bundle-mcp-lambda
 MCP_HTTP_TOKEN="$(cat .tarjetitas-local/mcp-produccion-http-token)" \
 TIENDAS_AUTORIZADAS=fakcei-n9.myshopify.com \
 OPERADORES_AUTORIZADOS="<sub del operador>" \
-CDK_DEFAULT_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2 \
 make deploy-produccion-instalacion
 ```
+
+Piloto con CoDi/QR, emisión y **MCP actualizado** (usa siempre este target tras el piloto, no `deploy-produccion-instalacion` a secas):
+
+```bash
+MCP_HTTP_TOKEN="$(cat .tarjetitas-local/mcp-produccion-http-token)" \
+TIENDAS_AUTORIZADAS=fakcei-n9.myshopify.com \
+OPERADORES_AUTORIZADOS=95658770583 \
+PILOTO_VIGENCIA_HASTA=2026-12-31T23:59:59Z \
+make deploy-produccion-piloto
+```
+
+Opcional: `PILOTO_TOPE_TARJETA`, `PILOTO_TOPE_LOTE`, `PILOTO_TOPE_ACUMULADO` (centavos). Región: `REGION=us-east-2` (defecto en el Makefile).
 
 Variables CDK usadas:
 
