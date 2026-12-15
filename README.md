@@ -67,7 +67,7 @@ Destinatario ◄─ WhatsApp asistido ─ enlace revocable /t/{token} (+ POST /r
 
 ## CI/CD
 
-GitHub Actions ejecuta `make ci` en cada PR y permite desplegar AWS con **Deploy AWS** (staging o producción piloto). Configuración de secrets, variables y OIDC: [docs/CICD.md](docs/CICD.md).
+GitHub Actions ejecuta `make ci` en cada PR; tras un push a `main` con cambios en el panel, **Deploy sitio público** actualiza [cards402.xyz](https://cards402.xyz). Staging y producción piloto siguen manuales en **Deploy AWS**. Configuración: [docs/CICD.md](docs/CICD.md).
 
 ## Documentación del repositorio
 

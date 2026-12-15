@@ -4,7 +4,7 @@ MONETTA_CONFIRM ?=
 
 REGION ?= us-east-2
 
-.PHONY: help setup ci test verify demo mcp-disenador bundle-mcp-lambda deploy-mcp-staging deploy-produccion-instalacion deploy-produccion-piloto monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
+.PHONY: help setup ci test verify demo mcp-disenador bundle-mcp-lambda deploy-sitio-publico deploy-mcp-staging deploy-produccion-instalacion deploy-produccion-piloto monetta-plan monetta-test monetta-connect monetta-stop comercio-alta comercio-aprobar-operador comercio-solicitudes comercio-listar
 
 help:
 	@echo "Comandos disponibles en Tarjetitas:"
@@ -12,6 +12,7 @@ help:
 	@echo "  make demo            Arranca servidor local en loopback (http://127.0.0.1:$(DEMO_PORT)/demo) sin AWS/Shopify/banco"
 	@echo "  make mcp-disenador   Servidor MCP Diseñador de tarjetas (stdio)"
 	@echo "  make bundle-mcp-lambda  Empaqueta deps de la Lambda MCP (sin Docker)"
+	@echo "  make deploy-sitio-publico  Simulación AWS: landing /, /docs, /demo y cards402.xyz (requiere MCP_HTTP_TOKEN)"
 	@echo "  make deploy-mcp-staging Despliega stack staging con MCP (requiere AWS y -c mcp_http_token=...)"
 	@echo "  make deploy-produccion-piloto Producción con piloto CoDi/QR + MCP (ver variables abajo)"
 	@echo "  make ci              Igual que GitHub Actions CI (Playwright + make test)"
@@ -53,6 +54,16 @@ mcp-disenador: setup
 
 bundle-mcp-lambda: setup
 	@bash scripts/bundle_mcp_lambda.sh
+
+# Sitio público CARDS402 (/, /docs, /demo). Solo entorno=simulacion; no afecta Monetta prod (fy9aqt85jk…).
+# DNS de cards402.xyz se gestiona aparte (scripts/cards402_finalizar_dominio.py); no pases sitio_dominio en cada deploy.
+# Para CDK que cree zona/ certificado (solo bootstrap): SITIO_DOMINIO_CDK=1 SITIO_DOMINIO=cards402.xyz make deploy-sitio-publico
+deploy-sitio-publico: bundle-mcp-lambda
+	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN (Bearer del MCP HTTP en simulación; conserva el valor actual del stack)"; exit 1)
+	@cd backend && CDK_DEFAULT_REGION=$(REGION) AWS_DEFAULT_REGION=$(REGION) PATH="$$PWD/.venv/bin:$$PATH" npx --yes aws-cdk@2 deploy -c entorno=simulacion \
+		-c mcp_http_token="$(MCP_HTTP_TOKEN)" \
+		$(if $(filter 1,$(SITIO_DOMINIO_CDK)),-c sitio_dominio="$(or $(SITIO_DOMINIO),cards402.xyz)",) \
+		--require-approval never
 
 deploy-mcp-staging: bundle-mcp-lambda
 	@test -n "$(MCP_HTTP_TOKEN)" || (echo "Define MCP_HTTP_TOKEN en el entorno (secreto Bearer del MCP HTTP)"; exit 1)
