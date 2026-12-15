@@ -1,0 +1,83 @@
+# CI/CD (GitHub Actions)
+
+Automatización en [.github/workflows](../.github/workflows/):
+
+| Workflow | Cuándo | Qué hace |
+|----------|--------|----------|
+| **CI** (`ci.yml`) | Cada PR y push a `main` | `make ci` (= Playwright Chromium + `make test`) |
+| **Deploy AWS** (`deploy.yml`) | Manual (*Actions → Deploy AWS*) | `make deploy-mcp-staging` o `make deploy-produccion-piloto` |
+
+No hay deploy automático a producción ni `make monetta-connect` en CI.
+
+## Configurar GitHub
+
+### 1. Entornos (recomendado)
+
+En el repo: **Settings → Environments**
+
+- **`staging`**: sin aprobación obligatoria (o con revisores opcionales).
+- **`production`**: activar **Required reviewers** antes de desplegar piloto real.
+
+### 2. Secrets del repositorio
+
+| Secret | Uso |
+|--------|-----|
+| `MCP_HTTP_TOKEN_STAGING` | Bearer interno MCP en staging (mismo valor que `.tarjetitas-local/mcp-staging-http-token`) |
+| `MCP_HTTP_TOKEN_PRODUCTION` | Bearer interno MCP en producción |
+| `AWS_ROLE_ARN` | *(recomendado)* Rol IAM para OIDC de GitHub Actions |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Alternativa si aún no usas OIDC |
+
+### 3. Variables del repositorio
+
+| Variable | Ejemplo | Uso |
+|----------|---------|-----|
+| `STAGING_API_URL` | `https://zm93rnr8g4.execute-api.us-east-2.amazonaws.com` | Smoke `GET /health/mcp` tras deploy staging |
+| `PRODUCTION_API_URL` | `https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com` | Smoke post-deploy prod |
+| `TIENDAS_AUTORIZADAS_PRODUCTION` | `fakcei-n9.myshopify.com` | Deploy piloto |
+| `OPERADORES_AUTORIZADOS_PRODUCTION` | `95658770583` | `sub` Shopify del operador |
+| `PILOTO_VIGENCIA_HASTA` | `2026-12-31T23:59:59Z` | Fin del piloto (UTC) |
+| `PILOTO_TOPE_TARJETA` | `5000` | Opcional (centavos); defecto en Makefile 5000 |
+| `PILOTO_TOPE_LOTE` | `10000` | Opcional |
+| `PILOTO_TOPE_ACUMULADO` | `10000` | Opcional |
+
+Las variables de topes pueden omitirse; el workflow usa los defectos del Makefile si están vacías (configúralas en GitHub o exporta en el job).
+
+### 4. OIDC AWS (recomendado)
+
+1. En AWS IAM: proveedor OIDC `token.actions.githubusercontent.com` y rol con confianza restringida al repo `AlejoReyna/tarjetitas` (ajusta org/repo).
+2. Política mínima: `cloudformation:*`, `lambda:*`, `apigateway:*`, `dynamodb:*`, `iam:PassRole`, `s3:*` sobre recursos del stack CDK bootstrap y `Tarjetitas*`, más `sts:AssumeRole` del bootstrap CDK.
+3. Guarda el ARN del rol en `AWS_ROLE_ARN`.
+
+Guía general: [Configuring OpenID Connect in Amazon Web Services](https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services).
+
+## Uso local
+
+```bash
+make ci          # Misma verificación que el workflow CI
+make test        # Sin instalar Chromium si ya lo tienes
+```
+
+## Desplegar desde GitHub
+
+1. **Actions → Deploy AWS → Run workflow**
+2. Elige `staging` o `produccion-piloto`
+3. Revisa el job en el environment correspondiente
+
+Equivalente local (con credenciales AWS en tu máquina):
+
+```bash
+MCP_HTTP_TOKEN="$(cat .tarjetitas-local/mcp-staging-http-token)" make deploy-mcp-staging
+
+MCP_HTTP_TOKEN="$(cat .tarjetitas-local/mcp-produccion-http-token)" \
+TIENDAS_AUTORIZADAS=fakcei-n9.myshopify.com \
+OPERADORES_AUTORIZADOS=95658770583 \
+PILOTO_VIGENCIA_HASTA=2026-12-31T23:59:59Z \
+make deploy-produccion-piloto
+```
+
+## Qué no incluye el pipeline
+
+- Publicar `shopify app deploy` (sigue manual desde `shopify-app/`)
+- Rotación de secretos en Secrets Manager (`apps`, `pey`)
+- Conexión Monetta staging (`make monetta-connect`)
+- Cobros ni emisión de prueba contra tiendas reales (solo despliega infra y código)

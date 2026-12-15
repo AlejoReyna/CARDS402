@@ -65,6 +65,10 @@ Celular CoDi ─paga─► pey ─webhook firmado─► Lambda pey_webhook ─�
 Destinatario ◄─ WhatsApp asistido ─ enlace revocable /t/{token} (+ POST /revelar) ◄─ Lambda tarjeta
 ```
 
+## CI/CD
+
+GitHub Actions ejecuta `make ci` en cada PR y permite desplegar AWS con **Deploy AWS** (staging o producción piloto). Configuración de secrets, variables y OIDC: [docs/CICD.md](docs/CICD.md).
+
 ## Documentación del repositorio
 
 - [LEEME_AL_DESPERTAR.md](LEEME_AL_DESPERTAR.md): resumen ejecutivo para probar en 60 segundos y continuar mañana.
@@ -72,6 +76,7 @@ Destinatario ◄─ WhatsApp asistido ─ enlace revocable /t/{token} (+ POST /r
 - [docs/MONETTA.md](docs/MONETTA.md): piloto productivo en tienda real, distribución custom y borrador de permiso.
 - [docs/MEDICION_AHORRO.md](docs/MEDICION_AHORRO.md): hoja de medición manual vs. Tarjetitas.
 - [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md): despliegue CDK por entorno y piloto acotado.
+- [docs/CICD.md](docs/CICD.md): GitHub Actions (CI en PRs, deploy manual a AWS).
 - [docs/RECOPILACION_MCP_DISENO_Y_CLIENTES.md](docs/RECOPILACION_MCP_DISENO_Y_CLIENTES.md): arquitectura MCP, despliegue AWS, panel Shopify y guías por cliente (Antigravity, Gemini, Claude, ChatGPT, Codex, OpenCode, Grok).
 - [docs/INSTALACION_COMERCIO.md](docs/INSTALACION_COMERCIO.md): instalación en cualquier tienda Shopify sin tocar catálogo.
 - [docs/comercios/MONETTA_PRODUCCION.md](docs/comercios/MONETTA_PRODUCCION.md): URL y pasos Monetta producción (`monetta.mx`).
