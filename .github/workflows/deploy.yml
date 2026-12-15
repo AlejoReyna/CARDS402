@@ -1,0 +1,93 @@
+# Despliegue AWS manual (staging o producción piloto). No ejecuta monetta-connect.
+name: Deploy AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Entorno a desplegar
+        required: true
+        type: choice
+        options:
+          - staging
+          - produccion-piloto
+
+concurrency:
+  group: deploy-tarjetitas-${{ inputs.target }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.target == 'produccion-piloto' && 'production' || 'staging' }}
+    env:
+      REGION: us-east-2
+      CDK_DEFAULT_REGION: us-east-2
+      AWS_DEFAULT_REGION: us-east-2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-2
+
+      - name: Deploy staging
+        if: inputs.target == 'staging'
+        env:
+          MCP_HTTP_TOKEN: ${{ secrets.MCP_HTTP_TOKEN_STAGING }}
+        run: |
+          test -n "$MCP_HTTP_TOKEN" || (echo "Falta secret MCP_HTTP_TOKEN_STAGING"; exit 1)
+          make deploy-mcp-staging
+
+      - name: Deploy producción piloto
+        if: inputs.target == 'produccion-piloto'
+        env:
+          MCP_HTTP_TOKEN: ${{ secrets.MCP_HTTP_TOKEN_PRODUCTION }}
+          TIENDAS_AUTORIZADAS: ${{ vars.TIENDAS_AUTORIZADAS_PRODUCTION }}
+          OPERADORES_AUTORIZADOS: ${{ vars.OPERADORES_AUTORIZADOS_PRODUCTION }}
+          PILOTO_VIGENCIA_HASTA: ${{ vars.PILOTO_VIGENCIA_HASTA }}
+          PILOTO_TOPE_TARJETA: ${{ vars.PILOTO_TOPE_TARJETA }}
+          PILOTO_TOPE_LOTE: ${{ vars.PILOTO_TOPE_LOTE }}
+          PILOTO_TOPE_ACUMULADO: ${{ vars.PILOTO_TOPE_ACUMULADO }}
+        run: |
+          test -n "$MCP_HTTP_TOKEN" || (echo "Falta secret MCP_HTTP_TOKEN_PRODUCTION"; exit 1)
+          test -n "$TIENDAS_AUTORIZADAS" || (echo "Falta variable TIENDAS_AUTORIZADAS_PRODUCTION"; exit 1)
+          test -n "$PILOTO_VIGENCIA_HASTA" || (echo "Falta variable PILOTO_VIGENCIA_HASTA"; exit 1)
+          export PILOTO_TOPE_TARJETA="${PILOTO_TOPE_TARJETA:-5000}"
+          export PILOTO_TOPE_LOTE="${PILOTO_TOPE_LOTE:-10000}"
+          export PILOTO_TOPE_ACUMULADO="${PILOTO_TOPE_ACUMULADO:-10000}"
+          make deploy-produccion-piloto
+
+      - name: Smoke MCP (staging)
+        if: inputs.target == 'staging' && vars.STAGING_API_URL != ''
+        run: |
+          respuesta="$(curl -fsS "${{ vars.STAGING_API_URL }}/health/mcp")"
+          grep -qE '"ok":[[:space:]]*true' <<< "$respuesta"
+
+      - name: Smoke MCP (producción)
+        if: inputs.target == 'produccion-piloto' && vars.PRODUCTION_API_URL != ''
+        run: |
+          respuesta="$(curl -fsS "${{ vars.PRODUCTION_API_URL }}/health/mcp")"
+          grep -qE '"ok":[[:space:]]*true' <<< "$respuesta"

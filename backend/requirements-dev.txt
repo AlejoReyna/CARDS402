@@ -6,3 +6,4 @@ mcp>=2
 Pillow>=10
 google-genai>=1
 qrcode>=7.4
+playwright>=1.49
