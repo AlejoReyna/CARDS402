@@ -9,6 +9,7 @@ node_modules/
 .env
 .shopify/
 .monetta-staging/
+.cards402-dns/
 .tarjetitas-local/
 config/comercios/*.marca.json
 !config/comercios/*.example

@@ -8,13 +8,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from aws_cdk import ArnFormat, CfnOutput, Duration, RemovalPolicy, Stack
+from aws_cdk import ArnFormat, CfnOutput, Duration, Fn, RemovalPolicy, Stack
 from aws_cdk import aws_apigatewayv2 as apigw
 from aws_cdk import aws_apigatewayv2_integrations as integ
+from aws_cdk import aws_certificatemanager as acm
 from aws_cdk import aws_dynamodb as ddb
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
+from aws_cdk import aws_route53 as route53
+from aws_cdk import aws_route53_targets as targets
 from aws_cdk import aws_secretsmanager as sm
 from constructs import Construct
 
@@ -238,6 +241,8 @@ class TarjetitasStack(Stack):
         if demo_habilitado == "1":
             rutas.extend([
                 ("GET", "/", app),
+                ("GET", "/docs", app),
+                ("GET", "/docs/{proxy+}", app),
                 ("GET", "/demo", app),
                 ("GET", "/demo/{proxy+}", app),
                 ("POST", "/demo/{proxy+}", app),
@@ -270,3 +275,84 @@ class TarjetitasStack(Stack):
         if demo_habilitado == "1":
             CfnOutput(self, "DemoUrl", value=api.api_endpoint + "/demo",
                       description="Demo interactiva pública para el jurado (sin invitación ni dinero real)")
+
+        sitio_dominio = str(ctx("sitio_dominio") or "").strip().lower().rstrip(".")
+        if sitio_dominio:
+            if demo_habilitado != "1":
+                raise ValueError(
+                    f"sitio_dominio={sitio_dominio!r} requiere rutas públicas / y /docs; "
+                    "usa entorno=simulacion (demo_habilitado=1)."
+                )
+            incluir_www = str(ctx("sitio_incluir_www") or "1").strip() == "1"
+            self._configurar_dominio_sitio_publico(api, sitio_dominio, incluir_www)
+
+    def _configurar_dominio_sitio_publico(
+        self,
+        api: apigw.HttpApi,
+        dominio: str,
+        incluir_www: bool,
+    ) -> None:
+        zona = route53.HostedZone(
+            self,
+            "SitioDns",
+            zone_name=dominio,
+            comment=f"Tarjetitas: sitio público ({dominio})",
+        )
+        nombres_cert = [dominio]
+        if incluir_www:
+            nombres_cert.append(f"www.{dominio}")
+        certificado = acm.Certificate(
+            self,
+            "SitioCert",
+            domain_name=dominio,
+            subject_alternative_names=nombres_cert[1:] or None,
+            validation=acm.CertificateValidation.from_dns(zona),
+        )
+
+        def _alias_api(dom: str, id_: str) -> apigw.DomainName:
+            nombre = apigw.DomainName(
+                self,
+                id_,
+                domain_name=dom,
+                certificate=certificado,
+            )
+            apigw.ApiMapping(
+                self,
+                f"{id_}Map",
+                api=api,
+                domain_name=nombre,
+            )
+            route53.ARecord(
+                self,
+                f"{id_}Alias",
+                zone=zona,
+                record_name="" if dom == dominio else "www",
+                target=route53.RecordTarget.from_alias(
+                    targets.ApiGatewayv2DomainProperties(
+                        nombre.regional_domain_name,
+                        nombre.regional_hosted_zone_id,
+                    )
+                ),
+            )
+            return nombre
+
+        _alias_api(dominio, "SitioApex")
+        if incluir_www:
+            _alias_api(f"www.{dominio}", "SitioWww")
+
+        base_https = f"https://{dominio}"
+        CfnOutput(
+            self,
+            "SitioUrl",
+            value=base_https,
+            description="Landing pública (/) y documentación (/docs) en el dominio configurado",
+        )
+        CfnOutput(
+            self,
+            "SitioDnsDelegacion",
+            value=Fn.join(",", zona.hosted_zone_name_servers),
+            description=(
+                f"En GoDaddy → DNS → Nameservers: cambia a estos 4 servidores de Route 53 "
+                f"para {dominio} (luego espera la emisión del certificado ACM, ~5–30 min)"
+            ),
+        )

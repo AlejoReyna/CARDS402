@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Tarjetitas · Sistema visual inspirado en Shopify Admin / Polaris
+   CARDS402 · Sistema visual inspirado en Shopify Admin / Polaris
    Sin fuentes externas ni CDNs. Edita estas variables sin tocar pagos.
    ========================================================================== */
 :root {
@@ -22,7 +22,7 @@
   --tt-link: #005bd3;
   --tt-link-hover: #004299;
 
-  /* Botón principal Polaris y acento de marca Tarjetitas */
+  /* Botón principal Polaris y acento de marca CARDS402 */
   --tt-primary: #303030;
   --tt-primary-hover: #1a1a1a;
   --tt-primary-ink: #ffffff;
@@ -286,7 +286,7 @@ button, input, select, textarea { font: inherit; }
 }
 
 /* ==========================================================================
-   Área principal de Tarjetitas (compartida entre /demo y /app/{client_id})
+   Área principal de CARDS402 (compartida entre /demo y /app/{client_id})
    ========================================================================== */
 .tt-main {
   flex: 1 1 auto;

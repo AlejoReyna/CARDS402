@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Tarjetitas · Controlador compartido (Shopify App Bridge y /demo aislada)
+   CARDS402 · Controlador compartido (Shopify App Bridge y /demo aislada)
    - Cero duplicación de reglas financieras: todos los importes vienen del backend.
    - Sin HTML inseguro: todo dato dinámico se escapa con `esc()`.
    - Controles de simulación estrictamente aislados a `mode === "demo"`.
@@ -72,7 +72,7 @@
     const headers = { "Content-Type": "application/json", ...(opciones.headers || {}) };
     if (!ES_DEMO) {
       if (!window.shopify || !window.shopify.idToken) {
-        throw new Error("Abre Tarjetitas dentro del admin de Shopify para autenticar la sesión.");
+        throw new Error("Abre CARDS402 dentro del admin de Shopify para autenticar la sesión.");
       }
       const token = await window.shopify.idToken();
       headers.Authorization = "Bearer " + token;
@@ -1562,7 +1562,7 @@
       simBox.classList.toggle("oculto", !esperando);
       if (esperando && lote) {
         $("bank-monto").textContent = `${mxn(lote.monto_cobro)} MXN`;
-        $("bank-concepto").textContent = `Tarjetitas · Lote #${lote.num_ref}`;
+        $("bank-concepto").textContent = `CARDS402 · Lote #${lote.num_ref}`;
         $("bank-ref").textContent = `Saldo en tarjetas: ${mxn(lote.total)} (${lote.n} regalos)`;
         $("bank-estado-badge").textContent = (TXT.estados && TXT.estados[lote.estado]) || "Pendiente";
         const alertaCodi = $("sim-alerta-codi");
@@ -1629,7 +1629,7 @@
         <div class="tt-hint" style="margin:0">${esc(TXT.avisoCsv || "Códigos enmascarados por seguridad.")}</div>
         <pre class="tt-csv-pre">${esc(csvCache.texto)}</pre>
         <div class="tt-actions" style="margin-top:4px">
-          <button id="btn-descargar-csv-aside" class="tt-btn sm" type="button">Descargar tarjetitas-${esc(lote.lote_id)}.csv</button>
+          <button id="btn-descargar-csv-aside" class="tt-btn sm" type="button">Descargar cards402-${esc(lote.lote_id)}.csv</button>
         </div>`;
       $("btn-descargar-csv-aside").addEventListener("click", descargarCsvActual);
       return;
@@ -1774,7 +1774,7 @@
       csvCache = { clave: claveCsv, texto: csvTxt };
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([csvTxt], { type: "text/csv;charset=utf-8" }));
-      a.download = `tarjetitas-${loteAbierto}.csv`;
+      a.download = `cards402-${loteAbierto}.csv`;
       a.click();
     } catch (e) { aviso(e.message, "critical"); }
   }
