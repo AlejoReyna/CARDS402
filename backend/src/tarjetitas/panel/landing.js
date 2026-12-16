@@ -193,66 +193,83 @@
         phoneCode.classList.add('unmasking');
       });
 
-      // 6. Hero Phone MCP Demo Switcher (ChatGPT / Grokbot / Antigravity)
+      // 6. Celular del hero: frames reales de las grabaciones MCP (Grokbot / Antigravity)
       const MCP_DEMOS = {
-        chatgpt: {
-          title: 'ChatGPT · MCP',
-          prompt: 'Diseña una tarjeta elegante para Café Nube en paleta Ciruela y guárdala como borrador.',
-          tool: '→ proponer_diseno(plantilla="orbita")\n→ guardar_borrador(dest="MCP_BORRADOR")',
-          bg: 'linear-gradient(145deg, #29243B 0%, #604455 100%)',
-          ink: '#FFFFFF',
-          pal: 'Ciruela · Órbita',
-          slotNote: 'Espacio listo para &lt;video&gt; demo ChatGPT + MCP (9:19.5)'
-        },
         grokbot: {
           title: 'Grokbot · MCP',
-          prompt: 'Extrae paleta de nuestro logo verde y arma una propuesta fresca para clientes frecuentes.',
-          tool: '→ paleta_desde_imagen()\n→ validar_diseno(wcag=">= 4.5:1")\n→ guardar_borrador()',
-          bg: 'linear-gradient(145deg, #063E38 0%, #387962 100%)',
-          ink: '#FFFFFF',
-          pal: 'Bosque · Jardín',
-          slotNote: 'Espacio listo para &lt;video&gt; demo Grokbot + MCP (9:19.5)'
+          src: 'Grabación real · Grok Bot',
+          frames: [
+            ['/assets/img/hero-grok-1.jpg', 'Abre Connect apps en Grok Bot.'],
+            ['/assets/img/hero-grok-2.jpg', 'Add a custom connector: nombre CARDS402, tipo Remote HTTPS.'],
+            ['/assets/img/hero-grok-3.jpg', 'Pega tu URL /mcp con token de comercio y pulsa Add plugin.'],
+            ['/assets/img/hero-grok-4.jpg', 'CARDS402 queda Connected, listo para diseñar tarjetas.']
+          ]
         },
         antigravity: {
           title: 'Antigravity · MCP',
-          prompt: 'Crea una edición especial de aniversario con fondo sutil y mándala al panel de Shopify.',
-          tool: '→ generar_fondo(sin_rostros=true)\n→ vista_previa()\n→ guardar_borrador()',
-          bg: 'linear-gradient(145deg, #FFDDD8 0%, #F7A9AE 100%)',
-          ink: '#251624',
-          pal: 'Pétalo · Sello',
-          slotNote: 'Espacio listo para &lt;video&gt; demo Antigravity + MCP (9:19.5)'
+          src: 'Grabación real · Gemini (Google)',
+          frames: [
+            ['/assets/img/hero-antigravity-1.jpg', 'Abre Inteligencia personalizada → Apps conectadas.'],
+            ['/assets/img/hero-antigravity-2.jpg', 'Pega la URL de tu servidor MCP de CARDS402.'],
+            ['/assets/img/hero-antigravity-3.jpg', 'Autoriza con el token MCP de tu comercio.'],
+            ['/assets/img/hero-antigravity-4.jpg', 'Guarda la app: las herramientas de diseño quedan disponibles.']
+          ]
         }
       };
 
       const mcpSlot = document.getElementById('mcp-video-slot');
       const mcpClientLabel = document.getElementById('phone-mcp-client');
+      const mcpStepLabel = document.getElementById('phone-mcp-step');
       const mcpTabs = document.querySelectorAll('#mcp-switcher .mcp-tab');
+      const mcpReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let mcpTimer = null;
 
       function renderMcpDemo(key) {
         const d = MCP_DEMOS[key];
         if (!d || !mcpSlot) return;
+        if (mcpTimer) { clearInterval(mcpTimer); mcpTimer = null; }
         mcpClientLabel.textContent = d.title;
-        mcpSlot.dataset.mcpClient = key;
-        mcpTabs.forEach(t => t.classList.toggle('active', t.dataset.mcp === key));
+        mcpTabs.forEach(t => {
+          const on = t.dataset.mcp === key;
+          t.classList.toggle('active', on);
+          t.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        mcpSlot.classList.add('has-frames');
         mcpSlot.innerHTML = `
-          <div style="display:flex;flex-direction:column;gap:9px;">
-            <div class="mcp-bubble-user">${d.prompt}</div>
-            <div class="mcp-tool-call">${d.tool.replace(/\n/g, '<br>')}</div>
-            <div class="mcp-preview-mini" style="background:${d.bg};color:${d.ink};">
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;">
-                <span class="store-badge">Café Nube</span>
-                <span class="mono" style="opacity:0.85;">${d.pal}</span>
-              </div>
-              <div style="font-family:var(--font-display);font-size:24px;font-weight:700;margin-top:8px;">$33.34 <span class="mono" style="font-size:10px;opacity:0.75;">MXN</span></div>
-              <div class="mono" style="font-size:9.5px;opacity:0.8;">Borrador guardado en MCP_BORRADOR · Sin cobros</div>
+          <div class="mcp-frames">
+            ${d.frames.map((f, i) => `<img class="mcp-frame${i === 0 ? ' is-on' : ''}" src="${f[0]}" alt="${d.title}: ${f[1]}" width="320" height="560" ${i === 0 ? '' : 'loading="lazy"'} decoding="async">`).join('')}
+          </div>
+          <div class="mcp-frames-foot">
+            <div class="mcp-frame-step" aria-live="polite"></div>
+            <div class="mcp-frame-dots">
+              ${d.frames.map((_, i) => `<button type="button" class="mcp-frame-dot${i === 0 ? ' is-on' : ''}" data-i="${i}" aria-label="Paso ${i + 1}"></button>`).join('')}
+              <span class="mcp-frame-src">${d.src}</span>
             </div>
           </div>
-          <div class="mcp-slot-foot">${d.slotNote}</div>
         `;
+        const imgs = mcpSlot.querySelectorAll('.mcp-frame');
+        const dots = mcpSlot.querySelectorAll('.mcp-frame-dot');
+        const stepEl = mcpSlot.querySelector('.mcp-frame-step');
+        let cur = 0;
+        function show(i) {
+          cur = (i + d.frames.length) % d.frames.length;
+          imgs.forEach((im, j) => im.classList.toggle('is-on', j === cur));
+          dots.forEach((dt, j) => dt.classList.toggle('is-on', j === cur));
+          stepEl.innerHTML = `<b>${String(cur + 1).padStart(2, '0')}</b>${d.frames[cur][1]}`;
+          if (mcpStepLabel) mcpStepLabel.textContent = `Paso ${cur + 1}/${d.frames.length}`;
+        }
+        function start() {
+          if (mcpReduced) return;
+          if (mcpTimer) clearInterval(mcpTimer);
+          mcpTimer = setInterval(() => show(cur + 1), 2800);
+        }
+        dots.forEach(dt => dt.addEventListener('click', () => { show(Number(dt.dataset.i)); start(); }));
+        show(0);
+        start();
       }
 
       mcpTabs.forEach(tab => tab.addEventListener('click', () => renderMcpDemo(tab.dataset.mcp)));
-      renderMcpDemo('chatgpt');
+      renderMcpDemo('grokbot');
 
       const STEP_ORDER = ['s1', 's2', 's3', 's4', 's5', 's6', 'all'];
       const STEP_INDEX = { s1: 1, s2: 2, s3: 3, s4: 4, s5: 5, s6: 6, all: 7 };
