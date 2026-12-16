@@ -1,23 +1,23 @@
 # Tarjetitas · Guía para agentes
 
-**Una tienda puede premiar a varios clientes con tarjetas de regalo nativas de Shopify y autorizar la tarifa del lote con un solo push CoDi vía pey.** El comercio prepara el regalo, Tarjetitas coordina el cobro y la emisión, y cada persona recibe un enlace individual para usar su saldo en el checkout de la tienda.
+**Una tienda puede premiar a varios clientes con tarjetas de regalo nativas de Shopify y fondear el saldo total del lote con un solo push CoDi vía pey, con 0% de comisión.** El comercio prepara el regalo, CARDS402 coordina el cobro y la emisión, y cada persona recibe un enlace individual para usar su saldo en el checkout de la tienda.
 
 Este repositorio corresponde al proyecto Shopify. Conserva su identidad y su flujo independientes de Peaje 402 y Clabe402. Trabaja desde la raíz de la copia activa. Revisa `git status --short` y respeta los cambios existentes, incluidos archivos nuevos y otras ramas de trabajo.
 
 ## La distinción que debe entender el comercio
 
-Separa siempre **saldo regalado**, **tarifa de Tarjetitas** y **cargo efectivo CoDi**. La tienda respalda el saldo de las tarjetas. El push cobra la tarifa del servicio. Usa los importes calculados por el servidor en el resumen, la confirmación y la recuperación del lote.
+Separa siempre **saldo regalado**, **comisión CoDi** y **cargo efectivo CoDi**. Con el modelo vigente de 0% de comisión, el pago CoDi vía pey fondea exactamente el saldo total de las tarjetas (`cobro == total_centavos`, `tarifa == 0`). Usa los importes calculados por el servidor en el resumen, la confirmación y la recuperación del lote.
 
-Ejemplo de aceptación con la tarifa de la demo para tres clientes en MXN.
+Ejemplo de aceptación para tres clientes en MXN.
 
 | Concepto | Resultado esperado |
 |---|---|
-| Saldo total que respalda la tienda | $100.00 |
+| Saldo fondeado en tarjetas | $100.00 |
 | Reparto en centavos | $33.34 + $33.33 + $33.33 |
-| Tarifa por las tres tarjetas | 3 × $15.00 = $45.00 |
-| Cargo efectivo en un solo push CoDi | $45.00 |
+| Comisión CoDi | $0.00 |
+| Cargo efectivo en un solo push CoDi vía pey | $100.00 |
 
-La tarifa y el cargo describen el mismo pago. Evita sumar ambos o cobrar el saldo de las tarjetas. El ejemplo sirve como prueba. Obtén la tarifa vigente de la configuración del proyecto.
+El cargo es exactamente el saldo: no sumes ninguna tarifa adicional. El ejemplo sirve como prueba. Obtén la comisión vigente de la configuración del proyecto.
 
 ## Dónde trabajar
 

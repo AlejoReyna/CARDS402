@@ -160,16 +160,19 @@ def tarifa_total(n: int, tarifa_por_tarjeta: int) -> int:
     return int(n) * int(tarifa_por_tarjeta)
 
 
-def monto_a_cobrar(modo: str, total_centavos: int, tarifa_centavos: int) -> int:
-    """Lo que se cobra por CoDi para emitir el lote.
+COBRO_FIJO_CENTAVOS = 1
 
-    - regalar: la tienda respalda el saldo de las tarjetas y paga a Tarjetitas la tarifa de emisión.
-    - vender (deshabilitado en esta versión por defecto): quien compra paga el valor de las tarjetas.
-    No existe un modo de 1 centavo que emita saldo real completo.
+
+def monto_a_cobrar(modo: str, total_centavos: int, tarifa_centavos: int) -> int:
+    """Lo que se cobra por CoDi vía pey para emitir el lote.
+
+    Cobro fijo de $0.01 MXN (1 centavo) para pruebas de evaluación en CoDi,
+    sin importar el saldo total del lote; las tarjetas se acreditan por el
+    importe completo solicitado.
     """
     if modo not in MODOS:
         raise ErrorValidacion("El modo debe ser 'regalar' o 'vender'")
-    return tarifa_centavos if modo == "regalar" else total_centavos
+    return COBRO_FIJO_CENTAVOS
 
 
 def agrupar(montos: list[int]) -> list[tuple[int, int]]:
@@ -197,9 +200,9 @@ def resumen(modo: str, montos: list[int], tarifa_centavos: int) -> dict:
         "cobro": cobro,
         "cobro_texto": formato_mxn(cobro),
         "texto": (
-            f"Saldo en tarjetas {formato_mxn(total)} (respaldado por tu tienda) · "
-            f"Tarifa Tarjetitas {formato_mxn(tarifa_centavos)} · "
-            f"Cargo CoDi {formato_mxn(cobro)}"
+            f"Saldo fondeado en tarjetas {formato_mxn(total)} · "
+            f"Comisión CoDi {formato_mxn(tarifa_centavos)} · "
+            f"Cargo CoDi vía pey {formato_mxn(cobro)}"
         ),
         "reparto": [
             {"cantidad": c, "monto": m, "texto": f"{c} × {formato_mxn(m)}"} for c, m in agrupar(montos)

@@ -1,6 +1,7 @@
 """Lambda `app`: panel embebido (GET /app/{client_id}), API (/api/...) y webhook de desinstalación."""
 from __future__ import annotations
 
+import base64
 import html
 import json
 import os
@@ -8,6 +9,7 @@ import re
 import secrets as _secrets
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 from .. import diseno as dismod
 from .. import dominio as d
@@ -34,8 +36,22 @@ PANEL_DIR = Path(__file__).resolve().parent.parent / "panel"
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
+DOMINIO_DOCS_PUBLICO = "docs.cards402.xyz"
+
+
+def _host_peticion(evento: dict) -> str:
+    crudo = encabezados(evento).get("host") or str(
+        (evento.get("requestContext") or {}).get("domainName") or ""
+    )
+    return crudo.strip().lower().split(":")[0]
+
+
 def _leer_panel_html() -> str:
     return (PANEL_DIR / "index.html").read_text(encoding="utf-8")
+
+
+def _leer_docs_html() -> str:
+    return (PANEL_DIR / "docs.html").read_text(encoding="utf-8")
 
 
 def _leer_asset(nombre: str) -> tuple[str, str] | None:
@@ -54,6 +70,108 @@ def _leer_asset(nombre: str) -> tuple[str, str] | None:
     if not ruta.exists():
         return None
     return permitidos[nombre], ruta.read_text(encoding="utf-8")
+
+
+# Binarios públicos de la landing (imágenes y videos). Lista blanca cerrada por
+# ruta relativa dentro de `panel/assets/`; cualquier otro nombre da 404.
+ACTIVOS_BINARIOS = {
+    "img/shopify-logo.png": "image/png",
+    "img/miguel-poster.jpg": "image/jpeg",
+    "videos/gemini-setup.mp4": "video/mp4",
+    "videos/codex-setup.mp4": "video/mp4",
+    "videos/grok-setup.mp4": "video/mp4",
+    "videos/miguel-monetta.mp4": "video/mp4",
+}
+
+
+def _parsear_rango(valor: str | None, total: int) -> tuple[int, int] | None:
+    """Parsea un `Range: bytes=...` de un solo rango (inicio-fin, abierto o sufijo).
+
+    Devuelve `None` si no hay header o no aplica (se sirve el archivo completo)
+    y levanta `ValueError` si el rango es insatisfiable (la respuesta es 416).
+    """
+    if not valor:
+        return None
+    valor = valor.strip()
+    if not valor.lower().startswith("bytes="):
+        return None
+    spec = valor.split("=", 1)[1].strip()
+    if not spec or "," in spec or total <= 0:
+        raise ValueError("rango no soportado")
+    partes = spec.split("-", 1)
+    if len(partes) != 2:
+        raise ValueError("rango mal formado")
+    primero, segundo = partes[0].strip(), partes[1].strip()
+    try:
+        if not primero:
+            # Forma sufijo: `bytes=-500` (últimos 500 bytes).
+            cantidad = int(segundo)
+            if cantidad <= 0:
+                raise ValueError("sufijo vacío")
+            return max(0, total - cantidad), total - 1
+        inicio = int(primero)
+        fin = int(segundo) if segundo else total - 1
+    except ValueError:
+        raise ValueError("rango mal formado") from None
+    fin = min(fin, total - 1)
+    if inicio < 0 or inicio >= total or inicio > fin:
+        raise ValueError("rango insatisfiable")
+    return inicio, fin
+
+
+def _bytes_activo_binario(
+    nombre: str, range_header: str | None = None
+) -> tuple[int, dict[str, str], bytes] | None:
+    """Sirve un binario de la lista blanca con soporte de `Range` (206 para Safari/iOS).
+
+    Lo comparten la Lambda (`handlers/app.py`, que codifica en base64) y el
+    servidor local (`servidor_local.py`, que escribe los bytes tal cual).
+    """
+    mime = ACTIVOS_BINARIOS.get(nombre)
+    if mime is None:
+        return None
+    base = (PANEL_DIR / "assets").resolve()
+    ruta = (base / nombre).resolve()
+    if not ruta.is_relative_to(base) or not ruta.is_file():
+        return None
+    datos = ruta.read_bytes()
+    total = len(datos)
+    headers = {
+        "Content-Type": mime,
+        "Cache-Control": "public, max-age=86400",
+        "Accept-Ranges": "bytes",
+        "Referrer-Policy": "no-referrer",
+    }
+    try:
+        rango = _parsear_rango(range_header, total)
+    except ValueError:
+        return 416, {
+            **headers,
+            "Content-Range": f"bytes */{total}",
+            "Content-Length": "0",
+        }, b""
+    if rango is None:
+        return 200, {**headers, "Content-Length": str(total)}, datos
+    inicio, fin = rango
+    trozo = datos[inicio : fin + 1]
+    return 206, {
+        **headers,
+        "Content-Range": f"bytes {inicio}-{fin}/{total}",
+        "Content-Length": str(len(trozo)),
+    }, trozo
+
+
+def _respuesta_activo_binario(evento: dict, nombre: str) -> dict | None:
+    servido = _bytes_activo_binario(nombre, encabezados(evento).get("range"))
+    if servido is None:
+        return None
+    status, headers, datos = servido
+    return {
+        "statusCode": status,
+        "headers": headers,
+        "body": base64.b64encode(datos).decode("ascii"),
+        "isBase64Encoded": True,
+    }
 
 
 def _registrar_prueba_sesion_staging(
@@ -421,11 +539,27 @@ def _manejar_demo_publica(ctx, evento: dict, metodo: str, ruta: str) -> dict:
     set_cookie = headers_limpios.pop("Set-Cookie", None)
     if set_cookie:
         cookies_out.append(set_cookie)
+    # El subdespacho demo devuelve bytes; si no son texto UTF-8 válido (o el
+    # Content-Type es binario), se codifican en base64 para no corromperlos.
+    tipo_resp = str(headers_limpios.get("Content-Type") or "").lower()
+    es_binario = tipo_resp.startswith(("video/", "image/", "application/octet-stream"))
+    try:
+        cuerpo_resp = body_bytes.decode("utf-8")
+        codificado = False
+    except UnicodeDecodeError:
+        es_binario = True
+        cuerpo_resp = base64.b64encode(body_bytes).decode("ascii")
+        codificado = True
+    if es_binario and not codificado:
+        cuerpo_resp = base64.b64encode(body_bytes).decode("ascii")
+        codificado = True
     resp = {
         "statusCode": status,
         "headers": headers_limpios,
-        "body": body_bytes.decode("utf-8", errors="replace"),
+        "body": cuerpo_resp,
     }
+    if codificado:
+        resp["isBase64Encoded"] = True
     if cookies_out:
         resp["cookies"] = cookies_out
     return resp
@@ -435,6 +569,12 @@ def handler(evento, _contexto=None):
     ctx = contexto()
     metodo = evento.get("requestContext", {}).get("http", {}).get("method", "GET")
     ruta = evento.get("rawPath", "/")
+    # docs.cards402.xyz: la portada de la documentación (docs.html) es la raíz
+    # del subdominio. En el dominio principal, GET / sigue siendo la landing y
+    # /docs (y /docs/*) sirven la misma documentación en ambos hosts.
+    if metodo == "GET" and ruta == "/" and _host_peticion(evento) == DOMINIO_DOCS_PUBLICO:
+        return html_resp(200, _leer_docs_html())
+
     es_subdespacho_demo = ctx.cfg.tabla == "memoria-demo"
     demo_activo = (
         not es_subdespacho_demo
@@ -465,7 +605,13 @@ def handler(evento, _contexto=None):
         })
 
     if metodo == "GET" and ruta.startswith("/assets/"):
-        archivo = ruta.split("/assets/", 1)[1]
+        archivo = unquote(ruta.split("/assets/", 1)[1]).lstrip("/")
+        if not archivo:
+            # Respaldo para API Gateway: el proxy + puede venir en pathParameters.
+            archivo = str((evento.get("pathParameters") or {}).get("proxy") or "")
+        binario = _respuesta_activo_binario(evento, archivo)
+        if binario is not None:
+            return binario
         asset = _leer_asset(archivo)
         if not asset:
             return html_resp(404, "Recurso no encontrado")
@@ -532,6 +678,16 @@ def handler(evento, _contexto=None):
         return json_resp(500, {"error": "Algo falló. Intenta de nuevo."})
 
 
+def _normalizar_diseno_asistente(ctx, nombre_tienda: str, diseno: dict) -> dict | None:
+    fila = ctx.repo.tienda(nombre_tienda) or {"tienda": nombre_tienda}
+    base = dismod.sin_dedicatoria(dismod.diseno_desde_tienda(fila))
+    try:
+        norm = dismod.normalizar_diseno(diseno, base=base)
+        return dismod.referencias_activos_validas(norm, ctx.repo, nombre_tienda)
+    except ValueError:
+        return None
+
+
 def _vista_asistente_diseno(ctx, nombre_tienda: str) -> dict | None:
     """Borrador guardado por MCP (Grok u otro asistente), listo para el panel."""
     if not hasattr(ctx.repo, "meta_mcp_borrador"):
@@ -539,18 +695,39 @@ def _vista_asistente_diseno(ctx, nombre_tienda: str) -> dict | None:
     meta = ctx.repo.meta_mcp_borrador(nombre_tienda)
     if not meta:
         return None
-    fila = ctx.repo.tienda(nombre_tienda) or {"tienda": nombre_tienda}
-    base = dismod.sin_dedicatoria(dismod.diseno_desde_tienda(fila))
-    try:
-        norm = dismod.normalizar_diseno(meta["diseno"], base=base)
-        norm = dismod.referencias_activos_validas(norm, ctx.repo, nombre_tienda)
-    except ValueError:
+    norm = _normalizar_diseno_asistente(ctx, nombre_tienda, meta["diseno"])
+    if not norm:
         return None
     return {
         "origen": "asistente",
+        "id": meta.get("borrador_id") or "mcp-actual",
+        "titulo": meta.get("titulo") or norm.get("nombre_visible") or "Diseño MCP",
+        "agente": meta.get("origen") or "Asistente MCP",
         "actualizado": meta.get("actualizado"),
         "diseno": norm,
     }
+
+
+def _vista_galeria_asistente(ctx, nombre_tienda: str) -> list[dict]:
+    """Todos los borradores recibidos vía MCP para la galería del editor."""
+    if not hasattr(ctx.repo, "mcp_galeria"):
+        return []
+    salida: list[dict] = []
+    for entrada in ctx.repo.mcp_galeria(nombre_tienda) or []:
+        if not isinstance(entrada, dict) or not isinstance(entrada.get("diseno"), dict):
+            continue
+        norm = _normalizar_diseno_asistente(ctx, nombre_tienda, entrada["diseno"])
+        if not norm:
+            continue
+        salida.append({
+            "origen": "asistente",
+            "id": entrada.get("id") or "mcp-actual",
+            "titulo": entrada.get("titulo") or norm.get("nombre_visible") or "Diseño MCP",
+            "agente": entrada.get("origen") or "Asistente MCP",
+            "actualizado": entrada.get("actualizado"),
+            "diseno": norm,
+        })
+    return salida
 
 
 def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
@@ -592,11 +769,17 @@ def _ruta_api(ctx, evento, metodo, ruta, tienda, sesion: SesionShopify, datos):
         asistente = _vista_asistente_diseno(ctx, nombre_tienda)
         if asistente:
             payload["asistente_diseno"] = asistente
+        galeria = _vista_galeria_asistente(ctx, nombre_tienda)
+        if galeria:
+            payload["asistente_diseno_galeria"] = galeria
         return json_resp(200, payload)
 
     if metodo == "POST" and ruta == "/api/diseno/asistente/descartar":
         if hasattr(ctx.repo, "eliminar_mcp_borrador"):
-            ctx.repo.eliminar_mcp_borrador(nombre_tienda)
+            borrador_id = None
+            if isinstance(datos, dict):
+                borrador_id = str(datos.get("id") or "").strip() or None
+            ctx.repo.eliminar_mcp_borrador(nombre_tienda, borrador_id)
         return json_resp(200, {"descartado": True})
 
     if metodo == "POST" and ruta == "/api/vista-previa":

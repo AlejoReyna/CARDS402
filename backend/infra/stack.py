@@ -41,7 +41,7 @@ class TarjetitasStack(Stack):
         if emisor_tipo == "orden_borrador" and plan_b != "1":
             raise ValueError("EMISOR=orden_borrador está bloqueado por defecto; exige plan_b_habilitado=1 explícito")
 
-        tarifa = str(ctx("tarifa_centavos") or "1500")
+        tarifa = str(ctx("tarifa_centavos") or "0")
         version = str(ctx("shopify_api_version") or "2026-10")
         tope_tarjeta = str(ctx("tope_tarjeta_centavos") or "50000")
         tope_lote = str(ctx("tope_lote_centavos") or "100000")
@@ -237,6 +237,15 @@ class TarjetitasStack(Stack):
             ("POST", "/mcp", mcp_disenador),
             ("DELETE", "/mcp", mcp_disenador),
             ("GET", "/health/mcp", mcp_disenador),
+            # OAuth 2.1 + PKCE (S256) + DCR (RFC 7591) para Gemini/Claude/ChatGPT
+            ("GET", "/.well-known/oauth-protected-resource", mcp_disenador),
+            ("GET", "/.well-known/oauth-protected-resource/mcp", mcp_disenador),
+            ("GET", "/.well-known/oauth-authorization-server", mcp_disenador),
+            ("POST", "/oauth/register", mcp_disenador),
+            ("GET", "/oauth/authorize", mcp_disenador),
+            ("POST", "/oauth/authorize", mcp_disenador),
+            ("POST", "/oauth/token", mcp_disenador),
+            ("POST", "/oauth/revoke", mcp_disenador),
         ]
         if demo_habilitado == "1":
             rutas.extend([

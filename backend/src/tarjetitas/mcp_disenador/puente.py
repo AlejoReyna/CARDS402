@@ -238,6 +238,15 @@ def despachar_puente_staging(
         except ValueError as exc:
             return _json_resp(400, {"error": str(exc)})
         _BORRADORES_LOTE[tienda] = normalizado
+        if hasattr(ctx.repo, "guardar_mcp_borrador"):
+            meta = {
+                "titulo": str(datos.get("titulo") or normalizado.get("nombre_visible") or "Diseño MCP")[:80],
+                "origen": str(datos.get("origen") or "Asistente MCP")[:60],
+            }
+            try:
+                ctx.repo.guardar_mcp_borrador(tienda, normalizado, meta)
+            except TypeError:
+                ctx.repo.guardar_mcp_borrador(tienda, normalizado)
         return _json_resp(200, {"ok": True, "borrador": normalizado})
 
     if metodo == "GET" and ruta.startswith("/api/mcp/activo/"):

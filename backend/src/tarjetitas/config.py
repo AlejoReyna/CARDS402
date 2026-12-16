@@ -86,7 +86,7 @@ class Config:
             tabla=os.environ.get("TABLE_NAME", f"tarjetitas-{entorno}"),
             secreto_app=os.environ.get("APP_SECRET_ID", f"tarjetitas/{entorno}/app"),
             prefijo_secretos_tienda=os.environ.get("STORE_SECRET_PREFIX", f"tarjetitas/{entorno}/tienda/"),
-            tarifa_centavos=_int("TARIFA_CENTAVOS", 1500),
+            tarifa_centavos=_int("TARIFA_CENTAVOS", 0),
             max_tarjetas=_int("MAX_TARJETAS", 100),
             min_centavos=_int("MIN_CENTAVOS", 100),
             tope_tarjeta_centavos=_int("TOPE_TARJETA_CENTAVOS", 50_000),

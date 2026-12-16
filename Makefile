@@ -105,6 +105,7 @@ deploy-produccion-piloto: bundle-mcp-lambda
 		-c piloto_habilitado=1 \
 		-c piloto_vigencia_hasta="$(PILOTO_VIGENCIA_HASTA)" \
 		-c qr_habilitado=1 \
+		-c tarifa_centavos=0 \
 		-c tope_tarjeta_centavos=$(PILOTO_TOPE_TARJETA) \
 		-c tope_lote_centavos=$(PILOTO_TOPE_LOTE) \
 		-c tope_acumulado_centavos=$(PILOTO_TOPE_ACUMULADO) \

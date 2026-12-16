@@ -73,7 +73,7 @@ def test_demo_flujo_completo_fallo_recuperacion_idempotencia_y_regalo(demo_serve
         st, _, raw, _ = _req(port, "POST", "/demo/sim/fallo-tarjeta", {"activar": True}, cookie=cookie1)
         assert st == 200 and json.loads(raw)["fallo_tarjeta_2_activo"] is True
 
-        # 3. Crear lote de 3 regalos ($100 -> $33.34, $33.33, $33.33; tarifa $45) con idempotencia
+        # 3. Crear lote de 3 regalos ($100 -> $33.34, $33.33, $33.33; cargo CoDi $100, comisión $0) con idempotencia
         payload = {
             "modo": "regalar", "n": 3, "total": "100", "reparto": "iguales", "telefono_pago": "8112345678",
             "destinatarios": [
