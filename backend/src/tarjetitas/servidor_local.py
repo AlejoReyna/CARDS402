@@ -22,7 +22,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import diseno as dismod
 from . import dominio as d
@@ -67,6 +67,8 @@ class RepoMemoria:
         self._activos: dict[str, dict] = {}
         self._mcp_borradores: dict[str, dict] = {}
         self._mcp_borradores_meta: dict[str, str] = {}
+        self._mcp_borradores_info: dict[str, dict] = {}
+        self._mcp_galeria: dict[str, list[dict]] = {}
         self._num_ref = 100
 
     def tienda(self, tienda: str, *, consistente: bool = False) -> dict | None:
@@ -250,22 +252,78 @@ class RepoMemoria:
             b = self._mcp_borradores.get(tienda)
             return copy.deepcopy(b) if b else None
 
-    def guardar_mcp_borrador(self, tienda: str, diseno: dict) -> None:
+    def guardar_mcp_borrador(self, tienda: str, diseno: dict, meta: dict | None = None) -> str:
         with self._lock:
+            ahora = ahora_iso()
+            meta = meta or {}
+            borrador_id = str(meta.get("id") or "").strip() or f"mcp-{secrets.token_hex(6)}"
+            titulo = str(meta.get("titulo") or "").strip()[:80] or str(diseno.get("nombre_visible") or "Diseño MCP")[:80]
+            origen = str(meta.get("origen") or meta.get("cliente") or "Asistente MCP").strip()[:60] or "Asistente MCP"
+            galeria = [
+                g for g in self._mcp_galeria.get(tienda, [])
+                if isinstance(g, dict) and g.get("id") != borrador_id
+            ]
+            entrada = {
+                "id": borrador_id,
+                "titulo": titulo,
+                "origen": origen,
+                "actualizado": ahora,
+                "diseno": copy.deepcopy(diseno),
+            }
+            galeria.insert(0, entrada)
+            self._mcp_galeria[tienda] = galeria[:12]
             self._mcp_borradores[tienda] = copy.deepcopy(diseno)
-            self._mcp_borradores_meta[tienda] = ahora_iso()
+            self._mcp_borradores_meta[tienda] = ahora
+            self._mcp_borradores_info[tienda] = {
+                "id": borrador_id, "titulo": titulo, "origen": origen, "actualizado": ahora,
+            }
+            return borrador_id
 
     def meta_mcp_borrador(self, tienda: str) -> dict | None:
         with self._lock:
             b = self._mcp_borradores.get(tienda)
             if not b:
                 return None
-            return {"diseno": copy.deepcopy(b), "actualizado": self._mcp_borradores_meta.get(tienda)}
+            info = dict(self._mcp_borradores_info.get(tienda) or {})
+            return {
+                "diseno": copy.deepcopy(b),
+                "actualizado": info.get("actualizado") or self._mcp_borradores_meta.get(tienda),
+                "borrador_id": info.get("id"),
+                "titulo": info.get("titulo"),
+                "origen": info.get("origen"),
+            }
 
-    def eliminar_mcp_borrador(self, tienda: str) -> None:
+    def mcp_galeria(self, tienda: str) -> list[dict]:
         with self._lock:
-            self._mcp_borradores.pop(tienda, None)
-            self._mcp_borradores_meta.pop(tienda, None)
+            return copy.deepcopy(self._mcp_galeria.get(tienda, []))
+
+    def eliminar_mcp_borrador(self, tienda: str, borrador_id: str | None = None) -> None:
+        with self._lock:
+            if not borrador_id:
+                self._mcp_borradores.pop(tienda, None)
+                self._mcp_borradores_meta.pop(tienda, None)
+                self._mcp_borradores_info.pop(tienda, None)
+                self._mcp_galeria.pop(tienda, None)
+                return
+            restantes = [
+                g for g in self._mcp_galeria.get(tienda, [])
+                if isinstance(g, dict) and g.get("id") != borrador_id
+            ]
+            if not restantes:
+                self._mcp_borradores.pop(tienda, None)
+                self._mcp_borradores_meta.pop(tienda, None)
+                self._mcp_borradores_info.pop(tienda, None)
+                self._mcp_galeria.pop(tienda, None)
+                return
+            self._mcp_galeria[tienda] = restantes
+            ultimo = restantes[0]
+            self._mcp_borradores[tienda] = copy.deepcopy(ultimo["diseno"])
+            self._mcp_borradores_meta[tienda] = ultimo.get("actualizado")
+            self._mcp_borradores_info[tienda] = {
+                "id": ultimo.get("id"), "titulo": ultimo.get("titulo") or "",
+                "origen": ultimo.get("origen") or "Asistente MCP",
+                "actualizado": ultimo.get("actualizado"),
+            }
 
     def marcar_pey_conectada(self, tienda: str) -> None:
         with self._lock:
@@ -679,7 +737,7 @@ class SesionDemo:
             tabla="memoria-demo",
             secreto_app="memoria-demo",
             prefijo_secretos_tienda="memoria-demo/",
-            tarifa_centavos=1500,
+            tarifa_centavos=0,
             max_tarjetas=50,
             min_centavos=100,
             tope_tarjeta_centavos=50_000,
@@ -844,6 +902,10 @@ class SesionDemo:
                 "webhooks_pend": {lid: v for lid, v in self.repo._webhooks_pend.items() if lid in lids_activos},
                 "cobros": {k: v for k, v in self.repo._cobros.items() if v.get("lote_id") in lids_activos},
                 "num_ref": self.repo._num_ref,
+                "mcp_borradores": copy.deepcopy(self.repo._mcp_borradores),
+                "mcp_borradores_meta": copy.deepcopy(self.repo._mcp_borradores_meta),
+                "mcp_borradores_info": copy.deepcopy(self.repo._mcp_borradores_info),
+                "mcp_galeria": copy.deepcopy(self.repo._mcp_galeria),
             },
             "pey_contador": self.pey.contador,
             "shopify_tarjetas": {k: v for k, v in self.shopify.tarjetas.items() if v.get("lote_id") in lids_activos},
@@ -879,6 +941,10 @@ class SesionDemo:
         s_demo.repo._webhooks_pend = copy.deepcopy(r_data.get("webhooks_pend") or {})
         s_demo.repo._cobros = copy.deepcopy(r_data.get("cobros") or {})
         s_demo.repo._num_ref = int(r_data.get("num_ref") or 100)
+        s_demo.repo._mcp_borradores = copy.deepcopy(r_data.get("mcp_borradores") or {})
+        s_demo.repo._mcp_borradores_meta = copy.deepcopy(r_data.get("mcp_borradores_meta") or {})
+        s_demo.repo._mcp_borradores_info = copy.deepcopy(r_data.get("mcp_borradores_info") or {})
+        s_demo.repo._mcp_galeria = copy.deepcopy(r_data.get("mcp_galeria") or {})
         s_demo.pey.contador = int(data.get("pey_contador") or 0)
         s_demo.shopify.tarjetas = copy.deepcopy(data.get("shopify_tarjetas") or {})
         s_demo.shopify.fallar_siguiente_indice_1 = bool(data.get("shopify_fallar"))
@@ -907,7 +973,7 @@ def construir_contexto_demo_mcp(repo: RepoMemoria) -> s.Contexto:
         tabla="memoria-mcp",
         secreto_app="memoria-mcp",
         prefijo_secretos_tienda="memoria-mcp/",
-        tarifa_centavos=1500,
+        tarifa_centavos=0,
         max_tarjetas=50,
         min_centavos=100,
         tope_tarjeta_centavos=50_000,
@@ -1080,11 +1146,22 @@ def crear_app_wsgi_o_handler(
                     resp = h_app.handler(ev)
                 finally:
                     h_comun.fijar_contexto(None)
-            return resp["statusCode"], resp.get("headers", {}), resp.get("body", "").encode("utf-8")
+            cuerpo_resp = resp.get("body", "")
+            if resp.get("isBase64Encoded"):
+                cuerpo_bytes_resp = base64.b64decode(cuerpo_resp)
+            elif isinstance(cuerpo_resp, str):
+                cuerpo_bytes_resp = cuerpo_resp.encode("utf-8")
+            else:
+                cuerpo_bytes_resp = cuerpo_resp
+            return resp["statusCode"], resp.get("headers", {}), cuerpo_bytes_resp
 
         # ------------------------ MODO DEMO ------------------------
         if metodo in ("GET", "HEAD") and ruta == "/":
-            html_body = (PANEL_DIR / "landing.html").read_text(encoding="utf-8")
+            # docs.cards402.xyz: docs.html (portada) como raíz; en cualquier
+            # otro host, GET / sigue siendo la landing.
+            host_pet = (h_low.get("host") or "").strip().lower().split(":")[0]
+            nombre_raiz = "docs.html" if host_pet == h_app.DOMINIO_DOCS_PUBLICO else "landing.html"
+            html_body = (PANEL_DIR / nombre_raiz).read_text(encoding="utf-8")
             return 200, {
                 "Content-Type": "text/html; charset=utf-8",
                 "Cache-Control": "no-store",
@@ -1121,8 +1198,11 @@ def crear_app_wsgi_o_handler(
                 "ok": True, "entorno": "simulacion", "demo_habilitado": True, "operacion_real_habilitada": False,
             }).encode("utf-8")
 
-        if metodo == "GET" and ruta.startswith("/assets/"):
-            archivo = ruta.split("/assets/", 1)[1]
+        if metodo in ("GET", "HEAD") and ruta.startswith("/assets/"):
+            archivo = unquote(ruta.split("/assets/", 1)[1]).lstrip("/")
+            binario = h_app._bytes_activo_binario(archivo, h_low.get("range"))
+            if binario is not None:
+                return binario
             asset = h_app._leer_asset(archivo)
             if not asset:
                 return 404, {"Content-Type": "text/plain"}, b"No encontrado"

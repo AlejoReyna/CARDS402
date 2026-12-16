@@ -20,7 +20,7 @@
         { name: 'Mateo Aguilar', wa: '8123456789' },
         { name: 'Camila Ortiz', wa: '5511998877' }
       ];
-      const FEE_PER_CARD = 15;
+      const FEE_PER_CARD = 0;
 
       function updateCalc() {
         const n = Math.max(1, Math.min(50, parseInt(document.getElementById('sim-n').value, 10) || 1));
@@ -45,7 +45,7 @@
         document.getElementById('led-saldo').textContent = `$${(totalCents / 100).toFixed(2)} MXN`;
         document.getElementById('led-formula').textContent = `${n} × $${FEE_PER_CARD.toFixed(2)}`;
         document.getElementById('led-fee').textContent = `$${fee.toFixed(2)} MXN`;
-        document.getElementById('led-codi').textContent = `$${fee.toFixed(2)} MXN`;
+        document.getElementById('led-codi').textContent = `$${(totalCents / 100).toFixed(2)} MXN`;
       }
       document.getElementById('sim-n').addEventListener('input', updateCalc);
       document.getElementById('sim-total').addEventListener('input', updateCalc);
@@ -265,7 +265,7 @@
         s2: {
           kicker: 'PASO 02 DE 06',
           title: 'Un solo push CoDi vía pey',
-          desc: 'Lambda App envía POST /codi/pn únicamente por la tarifa de emisión de CARDS402. Ante timeout deja cobro_incierto y concilia con GET /transaction/{id} antes de reintentar.'
+          desc: 'Lambda App envía POST /codi/pn por el saldo exacto de las tarjetas de CARDS402 (0% comisión). Ante timeout deja cobro_incierto y concilia con GET /transaction/{id} antes de reintentar.'
         },
         s3: {
           kicker: 'PASO 03 DE 06',

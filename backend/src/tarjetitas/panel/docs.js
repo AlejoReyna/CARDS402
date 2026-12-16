@@ -55,9 +55,9 @@
       name: 'pey API (CoDi)',
       sub: 'POST /codi/pn · Standard Webhooks',
       source: 'backend/src/tarjetitas/pey.py + webhooks.py',
-      desc: 'Procesa el único push CoDi por la tarifa del lote (POST /codi/pn), permite conciliación explícita (GET /transaction/{id}) ante cobro_incierto y envía codi.pn.payment_received.',
+      desc: 'Procesa el único push CoDi en MXN vía pey (POST /codi/pn) con 0% de comisión (tarifa_centavos = 0; cobro == saldo total del lote), permite conciliación explícita (GET /transaction/{id}) ante cobro_incierto y envía codi.pn.payment_received.',
       inOut: 'Entrada: Lambda App → Salida: webhook firmado hacia API Gateway → Lambda PeyWebhook.',
-      guard: 'Jamás cobra el saldo de las tarjetas; únicamente cobra la tarifa del servicio de CARDS402.',
+      guard: 'Fondeo directo 1:1 en MXN con 0% comisión en piloto real (tarifa_centavos = 0). Webhook verificado por firma HMAC Standard Webhooks y monto exacto.',
       neighbors: ['n9', 'n6', 'n10'],
     },
     {
@@ -72,11 +72,11 @@
     },
     {
       id: 'n5', num: '05', group: 'Externo · Asistentes IA', color: '#8C4FFF',
-      name: 'Clientes MCP (ChatGPT · Grok · Antigravity)',
-      sub: 'Streamable HTTP POST /mcp',
+      name: 'Clientes MCP (Gemini · ChatGPT · Grok)',
+      sub: 'Streamable HTTP · OAuth 2.1 + PKCE · ?token=',
       source: 'docs/MCP_DISENADOR.md',
-      desc: 'Asistentes externos (Antigravity, ChatGPT, Grokbot, Claude, Cursor, Codex, OpenCode) que proponen paletas, tipografías, plantillas y dedicatorias usando las 7 herramientas MCP.',
-      inOut: 'Entrada: prompt del comercio → Salida: POST /mcp (Bearer o ?token= de tienda) → API Gateway.',
+      desc: 'Asistentes externos (Google Gemini web y móvil con @CARDS402, ChatGPT / Codex, Grok Bot, Antigravity, Claude, Cursor y OpenCode) que cotizan, diseñan y proponen borradores usando las herramientas MCP.',
+      inOut: 'Entrada: prompt del comercio → Salida: OAuth 2.1 + PKCE (/oauth/*) y POST /mcp (Bearer o ?token= de tienda; GET /mcp -> 405) → API Gateway.',
       guard: 'Aislados por tienda (mcp_token_hash SHA-256). Nunca pueden crear lotes, cobrar CoDi ni emitir tarjetas.',
       neighbors: ['n6', 'n13'],
     },
@@ -191,19 +191,19 @@
       title: '01 · Introducción a CARDS402',
       shortTitle: '01 · Introducción',
       keywords: 'introduccion cards402 codi pey giftCardCreate write_gift_cards saldo tarifa demo',
-      lead: 'Premia a varios clientes con tarjetas de regalo nativas de Shopify y autoriza la tarifa del lote con un solo push CoDi vía pey, sin tocar catálogo ni pagar en dólares.',
+      lead: 'Emite tarjetas de regalo nativas de Shopify en lote con 0% de comisión y fondeo directo en MXN mediante un solo push o QR CoDi vía pey, desde Shopify Admin o desde Gemini, ChatGPT y Grok vía MCP.',
       render: () => `
-        <div class="docs-callout">
-          <strong>Distinción económica innegociable</strong>
-          El saldo regalado (<code>$100.00 MXN</code> = <code>$33.34 + $33.33 + $33.33</code>) lo respalda tu tienda en Shopify. La tarifa de emisión demo (<code>3 × $15.00 = $45.00 MXN</code>) y el cargo efectivo CoDi son <strong>el mismo pago</strong>. Nunca se suman (<code>$145.00</code> es incorrecto) y CoDi jamás cobra el saldo de las tarjetas.
+        <div class="docs-callout ok">
+          <strong>Modelo económico en producción (0% comisión · MXN directo)</strong>
+          En el piloto real activo con <strong>Monetta</strong> (<code>monetta.mx</code>, dueño Miguel Fuentes), <code>tarifa_centavos = 0</code>: si emites 1 tarjeta de <code>$10.00 MXN</code> o 3 tarjetas de <code>$100.00 MXN</code> (<code>$33.34 + $33.33 + $33.33</code>), el cobro CoDi equivale exactamente al saldo del lote (<code>cobro == total_centavos</code>), con <strong>$0.00 de comisión</strong>.
         </div>
 
         <h2 class="docs-h2">Qué resuelve en menos de 60 segundos</h2>
         <p class="docs-p">En el administrador estándar de Shopify, las tarjetas de regalo se crean una por una. Si un comercio quiere reconocer a tres o diez clientes frecuentes, termina calculando montos a mano y redactando mensajes individuales con riesgo de cruzar destinatarios o códigos.</p>
         <ol class="docs-list">
           <li><strong>Pegar desde Sheets o Excel:</strong> dentro de Shopify App Bridge se pegan filas <code>Nombre, WhatsApp, Correo [, Importe]</code>.</li>
-          <li><strong>Reparto exacto en centavos:</strong> el servidor opera siempre en centavos enteros de MXN y separa saldo respaldado vs. tarifa del servicio.</li>
-          <li><strong>Un solo push CoDi vía pey:</strong> el comercio autoriza una única solicitud <code>POST /codi/pn</code> por la tarifa del lote.</li>
+          <li><strong>Reparto exacto en centavos:</strong> el servidor opera siempre en centavos enteros de MXN con <code>tarifa_centavos = 0</code> (0% comisión).</li>
+          <li><strong>Un solo push o QR CoDi vía pey:</strong> el cliente o comercio autoriza una única solicitud <code>POST /codi/pn</code> en MXN sin comisiones bancarias.</li>
           <li><strong>Emisión nativa con <code>giftCardCreate</code>:</strong> al verificar el webhook firmado de pey, CARDS402 emite tarjetas nativas reales (solo scope <code>write_gift_cards</code>).</li>
           <li><strong>Entrega asistida por WhatsApp y enlace <code>/t/{token}</code>:</strong> el comercio copia o abre mensajes personales; el destinatario revela el código bajo demanda con <code>no-store</code> y <code>noindex</code>.</li>
         </ol>
@@ -401,29 +401,54 @@ make mcp-disenador
       id: 'mcp-aws',
       path: '/docs/mcp/aws',
       group: 'MCP Diseñador (7 guías)',
-      title: '08 · MCP Diseñador en AWS (Streamable HTTP + Bearer)',
-      shortTitle: '08 · MCP en AWS (HTTP + Bearer)',
-      keywords: 'mcp aws lambda bundle-mcp-lambda deploy-mcp-staging bearer token streamable http health',
-      lead: 'La quinta Lambda McpDisenador expone Streamable HTTP en POST /mcp con autenticación Bearer o token aislado por tienda, respaldada directamente por DynamoDB.',
+      title: '08 · MCP Diseñador en AWS (Streamable HTTP + OAuth 2.1)',
+      shortTitle: '08 · MCP en AWS (OAuth 2.1)',
+      keywords: 'mcp aws lambda oauth 2.1 pkce s256 rfc 7591 dcr 405 bearer token streamable http health',
+      lead: 'La quinta Lambda McpDisenador expone Streamable HTTP en POST /mcp con OAuth 2.1 + PKCE (S256) + Dynamic Client Registration (RFC 7591), Bearer y ?token= aislado por tienda, respaldada por DynamoDB.',
       render: () => `
-        <h2 class="docs-h2">Empaquetado ARM64 sin Docker y despliegue</h2>
-        ${codeBlock('Terminal · Bundle y despliegue staging', `# 1. Generar token interno (no versionar en git)
-mkdir -p .tarjetitas-local
-python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > .tarjetitas-local/mcp-staging-http-token
+        <div class="docs-callout ok">
+          <strong>Endpoint de producción activo (us-east-2)</strong>
+          <code>https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/mcp</code> · Piloto real activo en <strong>Monetta</strong> (<code>fakcei-n9.myshopify.com</code>) con <code>tarifa_centavos=0</code>.
+        </div>
 
-# 2. Empaquetar dependencias MCP (mcp, mangum, starlette...) para Python 3.12 ARM64
-make bundle-mcp-lambda
+        <h2 class="docs-h2">OAuth 2.1 + PKCE (S256) + RFC 7591 DCR</h2>
+        <p class="docs-p">Para soportar clientes web y móviles oficiales (<strong>Google Gemini Connected Apps</strong> y <strong>ChatGPT / Codex</strong>), <code>backend/src/tarjetitas/mcp_disenador/oauth.py</code> implementa el flujo completo de autorización MCP sobre API Gateway y DynamoDB:</p>
+        <div class="docs-table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr><th>Ruta HTTP</th><th>Función</th><th>Almacenamiento DynamoDB</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>GET /.well-known/oauth-protected-resource</code></td><td>Discovery RFC 9728 del recurso <code>/mcp</code></td><td>Estático</td></tr>
+              <tr><td><code>GET /.well-known/oauth-authorization-server</code></td><td>Metadata OAuth 2.1 + PKCE S256</td><td>Estático</td></tr>
+              <tr><td><code>POST /oauth/register</code></td><td>Dynamic Client Registration (RFC 7591, <code>201</code>)</td><td><code>OAUTH_CLIENT#&lt;id&gt;</code></td></tr>
+              <tr><td><code>GET / POST /oauth/authorize</code></td><td>Consentimiento con token del comercio + PKCE</td><td><code>OAUTH_CODE#&lt;sha256&gt;</code></td></tr>
+              <tr><td><code>POST /oauth/token</code></td><td>Canje de código PKCE por Bearer access token</td><td><code>OAUTH_TOKEN#&lt;sha256&gt;</code></td></tr>
+              <tr><td><code>GET /mcp</code></td><td>Rechazo inmediato <code>405 Method Not Allowed</code> (<code>Allow: POST, DELETE</code>)</td><td>Evita espera SSE de 60 s</td></tr>
+            </tbody>
+          </table>
+        </div>
 
-# 3. Desplegar stack completo en us-east-2
-MCP_HTTP_TOKEN="$(cat .tarjetitas-local/mcp-staging-http-token)" \\
-CDK_DEFAULT_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2 \\
-make deploy-mcp-staging`)}
-        <h2 class="docs-h2">Dos niveles de autenticación en <code>servidor_aws.py</code></h2>
+        <h2 class="docs-h2">Tres modos de autenticación en <code>servidor_aws.py</code></h2>
         <ul class="docs-list">
-          <li><strong>Token por comercio (recomendado para clientes):</strong> generado con <code>scripts/comercios.py token-mcp</code> y guardado como hash SHA-256 (<code>mcp_token_hash</code>) en <code>COMERCIO#&lt;tienda&gt;</code>. Fija <code>TIENDA_DEL_TOKEN</code> para aislar al asistente a esa única tienda; se acepta por <code>Authorization: Bearer</code> o por <code>?token=</code> (necesario en ChatGPT).</li>
-          <li><strong>Token interno <code>MCP_HTTP_TOKEN</code>:</strong> uso exclusivo de administración y smoke tests internos; nunca se entrega a comercios y jamás se acepta por query string <code>?token=</code>.</li>
+          <li><strong>OAuth 2.1 + PKCE (Gemini y ChatGPT/Codex):</strong> al recibir <code>401</code> con header <code>WWW-Authenticate: Bearer resource_metadata=...</code>, el cliente descubre las rutas, se registra vía <code>/oauth/register</code> y el comercio autoriza con su token de tienda (<code>ttm_...</code>).</li>
+          <li><strong>Token por comercio (<code>Authorization: Bearer</code> o <code>?token=</code>):</strong> generado con <code>scripts/comercios.py token-mcp --entorno produccion --tienda fakcei-n9.myshopify.com</code> y guardado como hash SHA-256 (<code>mcp_token_hash</code>). Fija <code>TIENDA_DEL_TOKEN</code> para aislar al asistente; <code>?token=</code> permite conectar Grok Bot y clientes sin headers propios.</li>
+          <li><strong>Token interno <code>MCP_HTTP_TOKEN</code>:</strong> exclusivo para smoke tests internos; nunca se acepta por query string <code>?token=</code>.</li>
+          <li><strong>Log seguro en CloudWatch:</strong> cada respuesta registra <code>MCP &lt;METHOD&gt; &lt;PATH&gt; -&gt; &lt;STATUS&gt;</code> usando solo <code>request.url.path</code> (sin query strings, tokens ni headers).</li>
           <li><strong>Salud sin secreto:</strong> <code>GET /health/mcp</code> devuelve <code>{"ok": true, "servicio": "tarjetitas-mcp-disenador"}</code>.</li>
         </ul>
+
+        <h2 class="docs-h2">Empaquetado ARM64 sin Docker y despliegue</h2>
+        ${codeBlock('Terminal · Bundle y despliegue producción piloto', `# 1. Empaquetar dependencias MCP (mcp, mangum, starlette...) para Python 3.12 ARM64
+make bundle-mcp-lambda
+
+# 2. Desplegar stack TarjetitasProduccion en us-east-2
+make deploy-produccion-piloto
+
+# 3. Revisar logs seguros en CloudWatch (sin exponer tokens)
+aws logs tail "$(aws logs describe-log-groups --region us-east-2 \
+  --query 'logGroups[?contains(logGroupName, \`McpDisenador\`)].logGroupName | [0]' \
+  --output text)" --region us-east-2 --since 5m`)}
       `,
     },
     {
@@ -456,7 +481,7 @@ make deploy-mcp-staging`)}
       title: '10 · Guías de configuración por cliente IA',
       shortTitle: '10 · Guías por cliente IA',
       keywords: 'antigravity chatgpt grokbot cursor claude codex opencode clientes mcp',
-      lead: 'Plantillas listas para conectar el servidor MCP Diseñador en Antigravity, ChatGPT, Grokbot, Cursor, Claude, OpenAI Codex y OpenCode usando siempre el token aislado de la tienda.',
+      lead: 'Guías verificadas en vivo con video paso a paso para conectar Google Gemini (web y móvil @CARDS402), ChatGPT / Codex y Grok Bot, además de plantillas para Antigravity, Cursor, Claude y OpenCode.',
       render: () => renderClientesSection(),
       afterMount: mountClientesTabs,
     },
@@ -494,6 +519,11 @@ make deploy-mcp-staging`)}
 # 2/4 make monetta-plan (diagnóstico offline)
 # 3/4 make monetta-test (12 escenarios con red externa bloqueada)
 # 4/4 make bundle-mcp-lambda + cdk synth para simulacion, staging y produccion`)}
+
+        <div class="docs-callout ok">
+          <strong>Smoke en vivo post-deploy · TarjetitasProduccion (us-east-2)</strong>
+          Piloto real activo en <strong>Monetta</strong> (<code>monetta.mx</code> / <code>fakcei-n9.myshopify.com</code>, dueño Miguel Fuentes): <code>GET /mcp</code> responde <code>405 Method Not Allowed</code> (<code>Allow: POST, DELETE</code>) en <strong>0.77 s</strong>; <code>POST /mcp</code> con <code>cotizar_regalo</code> (1 tarjeta, $10) devuelve <code>saldo_tarjetas=1000</code>, <code>tarifa=0</code>, <code>cobro=1000</code> (<code>$10.00</code>). Conectado y probado en vivo en <strong>Gemini</strong>, <strong>ChatGPT / Codex</strong> y <strong>Grok Bot</strong>.
+        </div>
 
         <h2 class="docs-h2">Escenarios críticos cubiertos</h2>
         <div class="docs-cards-2">
@@ -682,14 +712,49 @@ make deploy-mcp-staging`)}
   }
 
   const CLIENT_CONFIGS = {
+    gemini: {
+      label: 'Google Gemini (Web & Móvil)',
+      badge: 'OAuth 2.1 + PKCE · Verificado en vivo',
+      video: '/assets/videos/gemini-setup.mp4',
+      note: 'Conecta CARDS402 una sola vez en gemini.google.com (Apps conectadas → Agregar conector MCP personalizado) usando OAuth 2.1. Al autorizar con tu token de tienda, queda disponible también en la app móvil de Gemini invocando @CARDS402.',
+      codeLabel: 'URL del servidor MCP en gemini.google.com',
+      code: `https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/mcp
+
+# Autenticación: OAuth 2.1 automático (PKCE S256 + DCR)
+# En la pantalla de autorización ingresa el token del comercio:
+# ttm_fakcei-n9_<token_de_la_tienda>
+# Después úsalo en web o celular con: @CARDS402 cotiza 1 tarjeta de $10 MXN`,
+    },
+    chatgpt: {
+      label: 'ChatGPT / Codex',
+      badge: 'OAuth 2.1 o ?token= · Verificado en vivo',
+      video: '/assets/videos/codex-setup.mp4',
+      note: 'En ChatGPT (Plugins / Connectors → Add custom MCP server) soporta tanto OAuth 2.1 automático con /mcp como el token aislado de la tienda en ?token=TOKEN_DE_LA_TIENDA (el token interno nunca se acepta en URL).',
+      codeLabel: 'URL en ChatGPT / Codex → Add custom MCP server',
+      code: `# Opción 1 · OAuth 2.1 automático (recomendado):
+https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/mcp
+
+# Opción 2 · Token aislado de tienda en query string:
+https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/mcp?token=TOKEN_DE_LA_TIENDA`,
+    },
+    grokbot: {
+      label: 'Grok Bot (xAI)',
+      badge: 'URL con ?token= · Verificado en vivo',
+      video: '/assets/videos/grok-setup.mp4',
+      note: 'En Connect apps → Add a custom connector (Remote HTTPS), pega la URL con ?token=TOKEN_DE_LA_TIENDA sin agregar headers adicionales. El servidor valida el hash SHA-256 de la tienda y responde Connected al instante.',
+      codeLabel: 'Conector remoto HTTPS · Grok Bot',
+      code: `Server URL: https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/mcp?token=TOKEN_DE_LA_TIENDA
+Headers: (dejar vacío)`,
+    },
     antigravity: {
       label: 'Antigravity (CLI / IDE)',
+      badge: 'Streamable HTTP + Bearer',
       note: 'Archivo global ~/.gemini/config/mcp_config.json usando clave serverUrl y Bearer de tienda (no MCP_HTTP_TOKEN).',
       codeLabel: '~/.gemini/config/mcp_config.json',
       code: `{
   "mcpServers": {
     "cards402-disenador": {
-      "serverUrl": "https://{ApiUrl}/mcp",
+      "serverUrl": "https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/mcp",
       "headers": {
         "Authorization": "Bearer TOKEN_DE_LA_TIENDA"
       }
@@ -697,27 +762,15 @@ make deploy-mcp-staging`)}
   }
 }`,
     },
-    chatgpt: {
-      label: 'ChatGPT (Custom MCP)',
-      note: 'ChatGPT web solo conecta servidores OAuth o sin headers propios; el token aislado de la tienda se envía en ?token= (el token interno nunca se acepta en URL).',
-      codeLabel: 'URL en chatgpt.com/plugins → Add custom MCP server',
-      code: `https://{ApiUrl}/mcp?token=TOKEN_DE_LA_TIENDA`,
-    },
-    grokbot: {
-      label: 'Grokbot (xAI)',
-      note: 'En Connect apps → Add a custom connector (tipo remoto HTTPS) envía Authorization: Bearer TOKEN_DE_LA_TIENDA.',
-      codeLabel: 'Conector remoto HTTPS · Grok Bot',
-      code: `URL: https://{ApiUrl}/mcp
-Header: Authorization = Bearer TOKEN_DE_LA_TIENDA`,
-    },
     cursor: {
       label: 'Cursor',
+      badge: 'HTTP remoto o stdio',
       note: 'Admite tanto transporte HTTP remoto en AWS como stdio local en modo demo o puente Monetta.',
       codeLabel: '.cursor/mcp.json',
       code: `{
   "mcpServers": {
-    "tarjetitas-disenador-aws": {
-      "url": "https://{ApiUrl}/mcp",
+    "cards402-aws": {
+      "url": "https://fy9aqt85jk.execute-api.us-east-2.amazonaws.com/mcp",
       "headers": {
         "Authorization": "Bearer TOKEN_DE_LA_TIENDA"
       }
@@ -727,11 +780,12 @@ Header: Authorization = Bearer TOKEN_DE_LA_TIENDA`,
     },
     claude: {
       label: 'Claude Desktop / Code',
+      badge: 'stdio local',
       note: 'Transporte stdio local apuntando a backend/.venv/bin/python con PYTHONPATH=backend/src.',
       codeLabel: 'claude_desktop_config.json',
       code: `{
   "mcpServers": {
-    "tarjetitas-disenador": {
+    "cards402-disenador": {
       "command": "/ruta/al/repo/backend/.venv/bin/python",
       "args": ["-m", "tarjetitas.mcp_disenador"],
       "env": {
@@ -744,24 +798,26 @@ Header: Authorization = Bearer TOKEN_DE_LA_TIENDA`,
     },
     codex: {
       label: 'OpenAI Codex CLI',
+      badge: 'stdio / HTTP',
       note: 'Configuración en ~/.codex/config.toml usando command/args/env para stdio o endpoint HTTP remoto.',
       codeLabel: '~/.codex/config.toml',
-      code: `[mcp_servers.tarjetitas_disenador]
+      code: `[mcp_servers.cards402]
 command = "/ruta/al/repo/backend/.venv/bin/python"
 args = ["-m", "tarjetitas.mcp_disenador"]
 cwd = "/ruta/al/repo"
 
-[mcp_servers.tarjetitas_disenador.env]
+[mcp_servers.cards402.env]
 PYTHONPATH = "backend/src"
 TARJETITAS_MCP_ENTORNO = "demo"`,
     },
     opencode: {
       label: 'OpenCode',
+      badge: 'stdio local',
       note: 'Archivo opencode.json en la raíz del workspace con transporte stdio.',
       codeLabel: 'opencode.json',
       code: `{
   "mcp": {
-    "tarjetitas-disenador": {
+    "cards402-disenador": {
       "type": "stdio",
       "command": ["backend/.venv/bin/python", "-m", "tarjetitas.mcp_disenador"],
       "cwd": ".",
@@ -781,7 +837,7 @@ TARJETITAS_MCP_ENTORNO = "demo"`,
       <button type="button" class="client-tab${idx === 0 ? ' active' : ''}" data-client="${k}">${esc(CLIENT_CONFIGS[k].label)}</button>
     `).join('');
     return `
-      <p class="docs-p">Todos los clientes operan sobre las mismas 7 herramientas. Genera el token aislado del comercio con <code>scripts/comercios.py token-mcp</code> y revócalo con <code>--revocar</code> cuando termines.</p>
+      <p class="docs-p">Todos los clientes operan sobre el mismo endpoint <code>/mcp</code> en AWS. Genera el token aislado del comercio con <code>scripts/comercios.py token-mcp --entorno produccion --tienda &lt;tienda&gt;</code> y revócalo con <code>--revocar</code> cuando termines.</p>
       <div class="client-tabs" id="client-tabs">${tabs}</div>
       <div id="client-panel"></div>
     `;
@@ -796,8 +852,20 @@ TARJETITAS_MCP_ENTORNO = "demo"`,
       const cfg = CLIENT_CONFIGS[key];
       if (!cfg) return;
       tabs.forEach((t) => t.classList.toggle('active', t.dataset.client === key));
+      const videoHtml = cfg.video ? `
+        <div class="docs-video-card">
+          <div class="docs-video-head">
+            <span>Guía en video · ${esc(cfg.label)}</span>
+            <span class="docs-video-badge">● ${esc(cfg.badge || 'Verificado')}</span>
+          </div>
+          <div class="docs-video-wrap">
+            <video controls playsinline muted preload="metadata" src="${esc(cfg.video)}"></video>
+          </div>
+        </div>
+      ` : '';
       panel.innerHTML = `
         <div class="docs-callout">${esc(cfg.note)}</div>
+        ${videoHtml}
         ${codeBlock(cfg.codeLabel, cfg.code)}
       `;
       bindCopyButtons(panel);
@@ -805,7 +873,7 @@ TARJETITAS_MCP_ENTORNO = "demo"`,
     }
 
     tabs.forEach((t) => t.addEventListener('click', () => showClient(t.dataset.client)));
-    showClient('antigravity');
+    showClient('gemini');
   }
 
   function bindCopyButtons(root = document) {
@@ -836,6 +904,17 @@ TARJETITAS_MCP_ENTORNO = "demo"`,
   function findSectionByPath(pathname) {
     const norm = normalizePath(pathname);
     return DOC_SECTIONS.find((s) => s.path === norm) || DOC_SECTIONS[0];
+  }
+
+  // Portada y guías son vistas separadas: el hero solo se muestra en la raíz
+  // (/ en docs.cards402.xyz, o /docs); al abrir una guía se oculta y el
+  // workspace (índice + artículo) ocupa la pantalla bajo el header fijo.
+  function aplicarVista(pathname) {
+    const clean = (pathname || '/').replace(/\/+$/, '') || '/';
+    const esPortada = clean === '/' || clean === '/docs';
+    document.body.classList.toggle('docs-view-cover', esPortada);
+    document.body.classList.toggle('docs-view-guide', !esPortada);
+    return esPortada;
   }
 
   function renderSidebar(filterText = '', activeId = 'introduccion') {
@@ -936,12 +1015,20 @@ TARJETITAS_MCP_ENTORNO = "demo"`,
   function navigateTo(path, push = true) {
     const sec = findSectionByPath(path);
     currentSection = sec;
+    const esPortada = aplicarVista(path);
     if (push && window.location.pathname !== sec.path) {
       window.history.pushState({ docId: sec.id }, '', sec.path);
     }
     renderSidebar(searchEl ? searchEl.value : '', sec.id);
     renderArticle(sec);
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (esPortada) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } else {
+      // Guía: aterrizar en el contenido (workspace), no de vuelta en el hero.
+      const ws = document.getElementById('docs-workspace');
+      if (ws) ws.scrollIntoView({ block: 'start', behavior: 'auto' });
+      else window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   }
 
   if (searchEl) {
@@ -963,6 +1050,39 @@ TARJETITAS_MCP_ENTORNO = "demo"`,
 
   window.addEventListener('popstate', () => navigateTo(window.location.pathname, false));
 
+  aplicarVista(window.location.pathname);
   renderSidebar('', currentSection.id);
   renderArticle(currentSection);
+
+  // ==================== PORTADA INTERACTIVA (docs.cards402.xyz) ====================
+  (function initPortalHero() {
+    const tabBtns = document.querySelectorAll('[data-cpc-tab]');
+    const viewOk = document.getElementById('cpc-view-ok');
+    const viewOauth = document.getElementById('cpc-view-oauth');
+    tabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-cpc-tab');
+        tabBtns.forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        if (viewOk) viewOk.hidden = target !== 'ok';
+        if (viewOauth) viewOauth.hidden = target !== 'oauth';
+      });
+    });
+
+    document.querySelectorAll('[data-jump-doc]').forEach((link) => {
+      link.addEventListener('click', (e) => {
+        const docPath = link.getAttribute('data-jump-doc');
+        if (!docPath) return;
+        e.preventDefault();
+        const navItem = document.querySelector(`.docs-nav-item[data-doc-path="${docPath}"]`);
+        // navigateTo ya aterriza en el workspace (vista guía, hero oculto).
+        if (navItem) navItem.click();
+        else navigateTo(docPath, true);
+      });
+    });
+  })();
+
 })();

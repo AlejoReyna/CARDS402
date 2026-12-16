@@ -280,9 +280,9 @@ def test_editor_no_cambia_importes_ni_cobro(ctx):
     _, a = api("POST", "/api/vista-previa", sin_diseno)
     _, b = api("POST", "/api/vista-previa", con_diseno)
     assert a["montos"] == b["montos"] == [3334, 3333, 3333]
-    assert a["cobro"] == b["cobro"] == 4500 and a["tarifa"] == b["tarifa"] == 4500
+    assert a["cobro"] == b["cobro"] == 1 and a["tarifa"] == b["tarifa"] == 0
     _, c = api("POST", "/api/vista-previa", {**con_diseno, "total": "900", "diseno": _diseno(plantilla="sello")})
-    assert c["montos"] == [30000, 30000, 30000] and c["cobro"] == 4500
+    assert c["montos"] == [30000, 30000, 30000] and c["cobro"] == 1
 
 
 def test_compat_lote_antiguo_sin_diseno_y_legado_tienda():

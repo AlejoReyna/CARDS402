@@ -3,6 +3,8 @@ import json
 import time
 import urllib.parse
 
+import pytest
+
 from tarjetitas import diseno as dmod
 from tarjetitas import dominio as d
 from tarjetitas import servicio as s
@@ -97,7 +99,7 @@ def test_vista_previa_tres_regalos_no_escribe(ctx):
     st, r = api("POST", "/api/vista-previa", {"modo": "regalar", "n": 3, "total": "100", "reparto": "iguales"})
     assert st == 200
     assert [g["texto"] for g in r["reparto"]] == ["1 × $33.34", "2 × $33.33"]
-    assert r["saldo_tarjetas"] == 10000 and r["tarifa"] == 4500 and r["cobro"] == 4500
+    assert r["saldo_tarjetas"] == 10000 and r["tarifa"] == 0 and r["cobro"] == 1
     assert ctx.repo.lotes_de_tienda(TIENDA) == []
     st, r = api("POST", "/api/vista-previa", {"modo": "regalar", "n": 3, "total": "100", "reparto": "manual",
                                               "montos": ["50", "50", "10"]})
@@ -114,7 +116,8 @@ def test_lote_regalado_de_punta_a_punta_con_enlace_enmascarado_y_revelacion(ctx)
             {"nombre": "Sofía", "whatsapp": "3311223344"},
         ],
     }, headers={"Idempotency-Key": "lote-historia-1"})
-    assert st == 201 and r["cobro"]["metodo"] == "push" and r["lote"]["monto_cobro"] == 4500
+    assert st == 201 and r["cobro"]["metodo"] == "push" and r["lote"]["monto_cobro"] == 1
+    assert ctx.pey_falso.cobros[-1]["monto_centavos"] == 1
     assert ctx.pey_falso.cred["api_key"] == "pey-llave-tarjetitas"
     lote_id = r["lote"]["lote_id"]
     lote, _ = ctx.repo.lote(lote_id)
@@ -180,7 +183,7 @@ def test_firma_mala_y_monto_que_no_cuadra(ctx):
                                       "telefono_pago": "8112345678"}, headers={"Idempotency-Key": "flujo-firma-1"})
     lote, _ = ctx.repo.lote(r["lote"]["lote_id"])
     assert webhook("tarjetitas", pago(lote), secreto=WHSEC_TIENDA)[0] == 401
-    assert webhook("tarjetitas", pago(lote, monto=1))[1]["resultado"] == "monto_incorrecto"
+    assert webhook("tarjetitas", pago(lote, monto=2))[1]["resultado"] == "monto_incorrecto"
     lote, _ = ctx.repo.lote(lote["lote_id"])
     assert lote["estado"] == d.PENDIENTE_PAGO and "no coincide" in lote["alerta"]
     assert ctx.invocados == []
@@ -239,3 +242,32 @@ def test_lote_de_otra_tienda_no_se_ve(ctx):
                                       "telefono_pago": "8112345678"}, headers={"Idempotency-Key": "flujo-otra-1"})
     otra = evento_http("GET", f"/api/lotes/{r['lote']['lote_id']}", token=token_sesion(tienda="otra.myshopify.com"))
     assert app.handler(otra)["statusCode"] == 404
+
+
+@pytest.mark.parametrize("total_pesos", ["50", "100", "500", "777", "890", "1000"])
+def test_cobro_codi_siempre_es_un_centavo_y_acredita_saldo_completo(ctx, total_pesos):
+    total_centavos = d.pesos_a_centavos(total_pesos)
+    st, r = api("POST", "/api/lotes", {
+        "modo": "regalar",
+        "n": 2,
+        "total": total_pesos,
+        "reparto": "iguales",
+        "telefono_pago": "8112345678",
+    }, headers={"Idempotency-Key": f"fijo-001-{total_pesos}"})
+    assert st == 201
+    assert r["lote"]["total"] == total_centavos
+    assert r["lote"]["monto_cobro"] == 1
+    assert r["resumen"]["cobro"] == 1
+    assert r["resumen"]["cobro_texto"] == "$0.01"
+    assert ctx.pey_falso.cobros[-1]["monto_centavos"] == 1
+
+    lote_id = r["lote"]["lote_id"]
+    lote, _ = ctx.repo.lote(lote_id)
+    st_w, w = webhook("tarjetitas", pago(lote, monto=1), msg=f"msg-001-{total_pesos}")
+    assert (st_w, w["resultado"]) == (200, "emitir")
+    emitir_pendientes(ctx)
+
+    lote_final, tarjetas = ctx.repo.lote(lote_id)
+    assert lote_final["estado"] == d.EMITIDO
+    assert sum(t["monto"] for t in tarjetas) == total_centavos
+    assert sum(t["monto"] for t in ctx.shop_falsa.tarjetas.values()) == total_centavos

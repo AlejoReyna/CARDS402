@@ -54,7 +54,7 @@ def test_timeout_pey_marca_cobro_incierto_y_concilia_sin_segundo_push(ctx):
     tx_real = "tx-timeout-real"
     st_w, w = webhook("tarjetitas", {
         "type": "codi.pn.payment_received",
-        "amount": 30,
+        "amount": lote_inc["monto_cobro"] / 100,
         "transactionId": tx_real,
         "numRef": lote_inc["num_ref"],
         "metadata": {"externalMetadata": {"lote_id": lote_id, "tienda": TIENDA}},
@@ -65,7 +65,7 @@ def test_timeout_pey_marca_cobro_incierto_y_concilia_sin_segundo_push(ctx):
     ctx.pey_falso.transacciones[tx_real] = {
         "id": tx_real,
         "status": "PAID",
-        "amount": 30,
+        "amount": lote_inc["monto_cobro"] / 100,
         "currency": "MXN",
         "paymentMethod": "CODI",
         "payableType": "API_CODI_PN",

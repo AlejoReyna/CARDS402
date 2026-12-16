@@ -28,9 +28,9 @@ RUTAS_DOCS_12 = [
 ]
 
 
-def _req(port: int, metodo: str, ruta: str):
+def _req(port: int, metodo: str, ruta: str, headers: dict | None = None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    conn.request(metodo, ruta)
+    conn.request(metodo, ruta, headers=headers or {})
     resp = conn.getresponse()
     raw = resp.read()
     hdrs = {k.lower(): v for k, v in resp.getheaders()}
@@ -54,17 +54,15 @@ def servidor_demo_sitio():
 def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
     port = servidor_demo_sitio
 
-    # GET / sirve la Landing Page sin crear cookie de sesión demo
+    # GET / sirve la Landing Page (bundle CARDS402) sin crear cookie de sesión demo
     st, hdrs, body = _req(port, "GET", "/")
     html = body.decode("utf-8")
     assert st == 200
     assert "set-cookie" not in hdrs
-    assert "Regala en lote desde Shopify" in html
+    assert "Regala en lote desde" in html
     assert "con pagos simplificados de" in html
-    assert "un solo push CoDi" in html
     assert "write_gift_cards" in html
-    assert 'href="/demo"' in html
-    assert 'href="/docs"' in html
+    assert "q1l0zj2lpb.execute-api.us-east-2.amazonaws.com/demo" in html
 
     # Marca única CARDS402: sin rastro de la marca anterior
     assert "CARDS402" in html
@@ -72,40 +70,85 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
     assert '<title>CARDS402' in html
     assert 'content="#ffffff"' in html
 
-    # Saldo respaldado ($100.00) y cargo CoDi ($45.00) nunca se suman
-    assert "$100.00" in html and "$45.00" in html
+    # Reparto del ejemplo: saldo $100.00 en $33.34 + $33.33 + $33.33
+    assert "$100.00" in html
     assert "$33.34" in html and "$33.33" in html
 
-    # Lockup vectorial (SVG), nunca braille unicode en un <pre>
+    # Modelo 0% comisión (tarifa_centavos=0): comisión $0.00 y cargo CoDi == saldo
+    assert 'id="led-fee">$0.00 MXN' in html
+    assert 'id="led-codi">$100.00 MXN' in html
+    assert "Cargo efectivo CoDi vía pey (comisión 0%)" in html
+    assert "$45.00" not in html
+
+    # Lockup vectorial (SVG), nunca braille unicode
     assert 'class="lockup-braille-svg"' in html
-    assert "<pre" not in html
     assert "\u2800" not in html
 
     # Logo de pey en línea con respaldo tipográfico
     assert "docs.pey.mx/img/logo.svg" in html
 
-    # Estructura narrativa solicitada
+    # Estructura narrativa del bundle vigente
     for ancla in (
-        'id="caso-monetta"',
+        'id="monetta-caso"',
         'id="confiabilidad"',
         'id="simulador"',
-        'id="alta-seguridad"',
-        'id="destinatario"',
+        'id="configurar-mcp"',
+        'id="testimonio-monetta"',
         'id="docs-cta"',
         'class="comm-sticky"',
         'class="comm-mobile-flow"',
     ):
         assert ancla in html, f"Falta {ancla} en la landing"
 
-    # Sección Caso real: Monetta debajo del hero y antes de la franja económica ($100.00 / $45.00)
-    assert "CASO REAL · MONETTA" in html
-    assert "Tarjetas de regalo en lote para una boutique Shopify con app Flutter" in html
+    # Testimonio de Monetta: Miguel Fuentes con su video
+    pos_testimonio = html.index('id="testimonio-monetta"')
+    trozo_testimonio = html[pos_testimonio : pos_testimonio + 80000]
+    assert "Miguel Fuentes" in trozo_testimonio
+    assert "/assets/videos/miguel-monetta.mp4" in trozo_testimonio
+    assert "/assets/img/miguel-poster.jpg" in trozo_testimonio
+
+    # #configurar-mcp muestra la URL pública real del MCP (sin placeholder tu-api)
+    pos_mcp = html.index('id="configurar-mcp"')
+    trozo_mcp = html[pos_mcp : pos_testimonio]
+    assert "https://q1l0zj2lpb.execute-api.us-east-2.amazonaws.com/mcp" in trozo_mcp
+    assert "https://tu-api.execute-api.us-east-2.amazonaws.com/mcp" not in html
+
+    # Caso Monetta debajo del hero y antes del simulador
     assert "Monetta" in html
     pos_hero = html.index('class="hero"')
-    pos_monetta = html.index('id="caso-monetta"')
-    pos_strip = html.index('class="hero-strip')
+    pos_monetta = html.index('id="monetta-caso"')
     pos_sim = html.index('id="simulador"')
-    assert pos_hero < pos_monetta < pos_strip < pos_sim
+    assert pos_hero < pos_monetta < pos_sim
+
+    # Binarios de la landing: imágenes y videos de la lista blanca
+    for ruta_binaria, tipo in (
+        ("/assets/img/shopify-logo.png", "image/png"),
+        ("/assets/img/miguel-poster.jpg", "image/jpeg"),
+        ("/assets/videos/gemini-setup.mp4", "video/mp4"),
+        ("/assets/videos/codex-setup.mp4", "video/mp4"),
+        ("/assets/videos/grok-setup.mp4", "video/mp4"),
+        ("/assets/videos/miguel-monetta.mp4", "video/mp4"),
+    ):
+        sta, hdrs_b, raw_b = _req(port, "GET", ruta_binaria)
+        assert sta == 200, f"Falló {ruta_binaria}"
+        assert hdrs_b.get("content-type") == tipo
+        assert hdrs_b.get("cache-control") == "public, max-age=86400"
+        assert len(raw_b) > 1000
+
+    # Range en .mp4: 206 Partial Content para seek en Safari/iOS
+    st_r, hdrs_r, raw_r = _req(
+        port, "GET", "/assets/videos/gemini-setup.mp4", headers={"Range": "bytes=0-1023"}
+    )
+    assert st_r == 206
+    assert len(raw_r) == 1024
+    assert hdrs_r.get("accept-ranges") == "bytes"
+    assert hdrs_r.get("content-range", "").startswith("bytes 0-1023/")
+
+    # Fuera de la lista blanca no se sirve nada (ni traversal)
+    st_404b, _, _ = _req(port, "GET", "/assets/videos/no-existe.mp4")
+    assert st_404b == 404
+    st_trav, _, _ = _req(port, "GET", "/assets/%2e%2e/landing.html")
+    assert st_trav == 404
 
     # Assets compartidos
     for asset in ("/assets/sitio.css", "/assets/sitio.js", "/assets/landing.js", "/assets/docs.js"):
@@ -121,10 +164,42 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
             assert "--text: #09090b;" in css
             assert "--emerald: #059669;" in css
             assert "#F8F3F5" not in css and "#9B2C52" not in css and "#251624" not in css
+            # Estilos de la portada de docs (docs-portal-hero) servidos con sitio.css
+            assert ".docs-portal-hero" in css
+            # Hero y guías son vistas separadas (cover vs. guide)
+            assert "body.docs-view-guide .docs-portal-hero" in css
 
-    # GET /docs y las 12 rutas canónicas
-    st_d, _, body_d = _req(port, "GET", "/docs")
-    assert st_d == 200 and "Índice de documentación" in body_d.decode("utf-8")
+    # GET /docs y las 12 rutas canónicas (con portada docs-portal-hero)
+    st_d, hdrs_d, body_d = _req(port, "GET", "/docs")
+    html_d = body_d.decode("utf-8")
+    assert st_d == 200 and "Índice de documentación" in html_d
+    assert 'class="docs-view-cover"' in html_d
+    assert "docs-portal-hero" in html_d and "Emite tarjetas Shopify" in html_d
+    assert "0% comisión" in html_d
+    assert "set-cookie" not in hdrs_d
+
+    # docs.js documenta el modelo tarifa_centavos=0 (cargo == saldo, sin comisión)
+    _, _, raw_docs_js = _req(port, "GET", "/assets/docs.js")
+    js_docs = raw_docs_js.decode("utf-8")
+    assert "tarifa_centavos = 0" in js_docs and "0% de comisión" in js_docs
+
+    # Subdominio docs.cards402.xyz: GET / sirve la portada docs.html (no la landing)
+    st_sub, hdrs_sub, body_sub = _req(
+        port, "GET", "/", headers={"Host": "docs.cards402.xyz"}
+    )
+    html_sub = body_sub.decode("utf-8")
+    assert st_sub == 200
+    assert "docs-portal-hero" in html_sub and "Emite tarjetas Shopify" in html_sub
+    assert "Regala en lote desde" not in html_sub
+    assert "set-cookie" not in hdrs_sub
+
+    # /docs y /docs/* funcionan también bajo el host del subdominio
+    st_sub_d, _, _ = _req(port, "GET", "/docs", headers={"Host": "docs.cards402.xyz"})
+    assert st_sub_d == 200
+    st_sub_a, _, _ = _req(
+        port, "GET", "/docs/arquitectura", headers={"Host": "docs.cards402.xyz"}
+    )
+    assert st_sub_a == 200
 
     for ruta in RUTAS_DOCS_12:
         st_r, _, _ = _req(port, "GET", ruta)
@@ -135,6 +210,8 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
 
 
 def test_lambda_publica_sirve_landing_y_docs_sin_sesiones_ddb(ctx, monkeypatch):
+    import base64
+
     from conftest import evento_http
     from tarjetitas.handlers import app as h_app
 
@@ -143,15 +220,66 @@ def test_lambda_publica_sirve_landing_y_docs_sin_sesiones_ddb(ctx, monkeypatch):
     r_root = h_app.handler(evento_http("GET", "/"))
     assert r_root["statusCode"] == 200
     assert not r_root.get("cookies")
-    assert "CARDS402" in r_root["body"] and "Regala en lote desde Shopify" in r_root["body"]
+    assert "CARDS402" in r_root["body"] and "Regala en lote desde" in r_root["body"]
+    assert 'id="configurar-mcp"' in r_root["body"]
+    assert 'id="testimonio-monetta"' in r_root["body"] and "Miguel Fuentes" in r_root["body"]
     assert "tarjetitas" not in r_root["body"].lower()
 
     r_docs = h_app.handler(evento_http("GET", "/docs/arquitectura"))
     assert r_docs["statusCode"] == 200
     assert not r_docs.get("cookies")
 
+    # Host docs.cards402.xyz: GET / es la portada de docs; /docs/* sigue igual
+    r_sub = h_app.handler(
+        evento_http("GET", "/", headers={"Host": "docs.cards402.xyz"})
+    )
+    assert r_sub["statusCode"] == 200
+    assert not r_sub.get("cookies")
+    assert "docs-portal-hero" in r_sub["body"] and "Emite tarjetas Shopify" in r_sub["body"]
+    assert "Regala en lote desde" not in r_sub["body"]
+
+    r_sub_docs = h_app.handler(
+        evento_http("GET", "/docs/arquitectura", headers={"Host": "docs.cards402.xyz"})
+    )
+    assert r_sub_docs["statusCode"] == 200
+    assert "Índice de documentación" in r_sub_docs["body"]
+
     r_css = h_app.handler(evento_http("GET", "/assets/sitio.css"))
     assert r_css["statusCode"] == 200 and "overflow-x: clip" in r_css["body"]
+
+    # Binarios de la lista blanca: base64 + Content-Type + caché pública
+    r_png = h_app.handler(evento_http("GET", "/assets/img/shopify-logo.png"))
+    assert r_png["statusCode"] == 200
+    assert r_png["headers"]["Content-Type"] == "image/png"
+    assert r_png["headers"]["Cache-Control"] == "public, max-age=86400"
+    assert r_png.get("isBase64Encoded") is True
+    assert base64.b64decode(r_png["body"])[:8] == b"\x89PNG\r\n\x1a\n"
+
+    r_mp4 = h_app.handler(evento_http("GET", "/assets/videos/gemini-setup.mp4"))
+    assert r_mp4["statusCode"] == 200
+    assert r_mp4["headers"]["Content-Type"] == "video/mp4"
+    assert r_mp4["headers"]["Accept-Ranges"] == "bytes"
+    assert r_mp4.get("isBase64Encoded") is True
+    assert len(base64.b64decode(r_mp4["body"])) > 100000
+
+    # Range: 206 con el trozo exacto pedido
+    r_rango = h_app.handler(
+        evento_http(
+            "GET",
+            "/assets/videos/gemini-setup.mp4",
+            headers={"Range": "bytes=0-1023"},
+        )
+    )
+    assert r_rango["statusCode"] == 206
+    assert r_rango["headers"]["Content-Range"].startswith("bytes 0-1023/")
+    assert r_rango["headers"]["Accept-Ranges"] == "bytes"
+    assert len(base64.b64decode(r_rango["body"])) == 1024
+
+    # Fuera de la lista blanca (y traversal) no se sirve nada
+    r_404 = h_app.handler(evento_http("GET", "/assets/videos/no-existe.mp4"))
+    assert r_404["statusCode"] == 404
+    r_trav = h_app.handler(evento_http("GET", "/assets/%2e%2e/landing.html"))
+    assert r_trav["statusCode"] == 404
 
 
 def test_modo_staging_bloquea_landing_y_docs(monkeypatch):
@@ -232,12 +360,11 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
                 sticky_pos = page.evaluate("() => getComputedStyle(document.querySelector('.comm-sticky')).position")
                 assert sticky_pos == "sticky"
 
-                # Caso real: Monetta visible, kicker/h2 presentes y sin romper la barra superior
-                monetta_sec = page.locator("#caso-monetta")
+                # Caso real: Monetta visible y sin romper la barra superior
+                monetta_sec = page.locator("#monetta-caso")
                 assert monetta_sec.count() == 1
-                assert "CASO REAL · MONETTA" in (monetta_sec.locator(".sec-kicker").text_content() or "")
                 assert "Monetta" in (monetta_sec.text_content() or "")
-                assert monetta_sec.locator("h2").count() == 1
+                assert monetta_sec.locator("h2").count() >= 1
                 nav_wrapped = page.evaluate(
                     "() => Array.from(document.querySelectorAll('.nav-links a'))"
                     ".some(a => a.getBoundingClientRect().height > 28)"
@@ -245,42 +372,47 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
                 assert not nav_wrapped, "El menú superior se envolvió en dos líneas en 1440px"
 
                 # Reparto exacto en centavos por defecto (3 tarjetas sobre $100)
+                # Modelo 0%: comisión $0.00 y cargo CoDi == saldo regalado ($100.00)
                 assert page.text_content("#led-saldo") == "$100.00 MXN"
-                assert page.text_content("#led-fee") == "$45.00 MXN"
-                assert page.text_content("#led-codi") == "$45.00 MXN"
+                assert page.text_content("#led-fee") == "$0.00 MXN"
+                assert page.text_content("#led-codi") == "$100.00 MXN"
                 filas = page.text_content("#sim-rows") or ""
                 assert "$33.34" in filas and "$33.33" in filas
 
-                # 4 tarjetas sobre $100 -> $25.00 c/u y $60.00 CoDi (nunca $160)
+                # 4 tarjetas sobre $100 -> $25.00 c/u, comisión sigue en $0.00
                 page.fill("#sim-n", "4")
                 assert page.text_content("#led-saldo") == "$100.00 MXN"
-                assert page.text_content("#led-codi") == "$60.00 MXN"
+                assert page.text_content("#led-fee") == "$0.00 MXN"
+                assert page.text_content("#led-codi") == "$100.00 MXN"
+                assert "$25.00" in (page.text_content("#sim-rows") or "")
 
-                # Lockup vectorial de Shopify y logo de pey alineado al texto
+                # Lockup vectorial, logo de Shopify (asset servido) y logo de pey
                 assert page.locator(".lockup-braille-svg").count() == 1
-                assert page.locator(".shopify-word-svg .shop-ch").count() >= 6
-                assert page.locator(".pey-inline-logo").count() == 1
-                assert not page.is_hidden(".pey-inline-logo")
+                assert page.locator(".shopify-inline-logo").count() >= 1
                 assert page.evaluate(
-                    "() => { const el = document.querySelector('.pey-inline-logo');"
-                    " return el.complete && el.naturalWidth > 0; }"
+                    "() => { const el = document.querySelector('.shopify-inline-logo');"
+                    " return el && el.complete && el.naturalWidth > 0; }"
                 )
+                assert page.locator(".pey-inline-logo").count() >= 1
+                assert not page.is_hidden(".pey-inline-logo")
 
-                # Switcher MCP en teléfono
+                # Switcher MCP en teléfono (hero)
                 page.click(".mcp-tab[data-mcp='grokbot']")
                 assert "Grokbot · MCP" in (page.text_content("#phone-mcp-client") or "")
-                assert page.get_attribute("#mcp-video-slot", "data-mcp-client") == "grokbot"
+                assert "Grokbot" in (page.text_content("#mcp-video-slot") or "")
 
-                # Doble candado interactivo
-                assert "Modo verificación" in (page.text_content("#lock-status-title") or "")
-                page.click("#lock-store")
-                assert "Dinero real habilitado" in (page.text_content("#lock-status-title") or "")
+                # #configurar-mcp: cambiar de asistente actualiza URL real y video
+                page.click(".mcp-setup-tab[data-mcp-client='codex']")
+                assert (
+                    page.text_content("#mcp-setup-url-text") or ""
+                ).strip() == "https://q1l0zj2lpb.execute-api.us-east-2.amazonaws.com/mcp"
+                assert "codex-setup.mp4" in (page.get_attribute("#mcp-setup-video", "src") or "")
 
-                # Experiencia móvil /t/{token}
-                assert page.is_disabled("#btn-copy-demo")
-                page.click("#btn-reveal-demo")
-                assert "CNUB-8421-9X3M-7K9Q" in (page.text_content("#phone-code") or "")
-                assert not page.is_disabled("#btn-copy-demo")
+                # #testimonio-monetta: Miguel Fuentes con video y poster servidos
+                assert page.locator("#testimonio-monetta").count() == 1
+                assert "Miguel Fuentes" in (page.locator("#testimonio-monetta").text_content() or "")
+                assert "miguel-monetta.mp4" in (page.get_attribute("#owner-video-el", "src") or "")
+                assert "miguel-poster.jpg" in (page.get_attribute("#owner-video-el", "poster") or "")
 
                 # Abanico 3D click-to-front
                 page.click(".fan-card.left")
@@ -296,8 +428,9 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
                 page_m.goto(f"{base_url}/", wait_until="networkidle")
                 overflow_m = page_m.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
                 assert not overflow_m, "Desbordamiento horizontal en / móvil"
-                assert page_m.locator("#caso-monetta").count() == 1
-                assert "CASO REAL · MONETTA" in (page_m.locator("#caso-monetta .sec-kicker").text_content() or "")
+                assert page_m.locator("#monetta-caso").count() == 1
+                assert page_m.locator("#testimonio-monetta").count() == 1
+                assert "Miguel Fuentes" in (page_m.locator("#testimonio-monetta").text_content() or "")
                 svg_hidden = page_m.evaluate("() => getComputedStyle(document.querySelector('.comm-svg-wrap')).display === 'none'")
                 mobile_shown = page_m.evaluate("() => getComputedStyle(document.querySelector('.comm-mobile-flow')).display !== 'none'")
                 assert svg_hidden and mobile_shown
@@ -309,6 +442,17 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
             ctx_d, page_d, err_cd, err_pd = _abrir_pagina_offline(browser, base_url, {"width": 1280, "height": 800})
             try:
                 page_d.goto(f"{base_url}/docs", wait_until="networkidle")
+                # Portada de documentación (docs.cards402.xyz): hero + escenario MCP
+                assert page_d.get_attribute("body", "class") == "docs-view-cover"
+                assert page_d.locator(".docs-portal-hero").count() == 1
+                assert page_d.locator(".docs-portal-hero").is_visible()
+                assert "Emite tarjetas Shopify" in (page_d.locator(".docs-portal-title").text_content() or "")
+                assert "0% comisión" in (page_d.locator(".docs-portal-sub").text_content() or "")
+                assert page_d.locator("#cpc-view-ok").is_visible()
+                page_d.click(".docs-cpc-tab[data-cpc-tab='oauth']")
+                assert page_d.locator("#cpc-view-oauth").is_visible()
+                assert page_d.locator("#cpc-view-ok").is_hidden()
+
                 assert page_d.locator(".docs-nav-item").count() == 12
 
                 # Filtro en vivo
@@ -316,6 +460,14 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
                 assert page_d.locator(".docs-nav-item").count() == 1
                 page_d.click(".docs-nav-item[data-doc-path='/docs/arquitectura']")
                 assert "/docs/arquitectura" in page_d.url
+                # Vista separada: al abrir una guía el hero se oculta y el
+                # workspace aterriza bajo el header (no de vuelta en la portada)
+                assert page_d.locator(".docs-portal-hero").is_hidden()
+                assert page_d.get_attribute("body", "class") == "docs-view-guide"
+                ws_top = page_d.evaluate(
+                    "() => document.getElementById('docs-workspace').getBoundingClientRect().top"
+                )
+                assert ws_top <= 65
 
                 # Inspector de 15 nodos
                 assert page_d.locator("#arch-pills .arch-pill").count() == 15
@@ -341,6 +493,9 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
                 page_dm.goto(f"{base_url}/docs/arquitectura", wait_until="networkidle")
                 overflow_dm = page_dm.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
                 assert not overflow_dm, "Desbordamiento horizontal en /docs/arquitectura móvil"
+                # Deep link a una guía: nace en vista guía (sin hero empujando el contenido)
+                assert page_dm.locator(".docs-portal-hero").is_hidden()
+                assert page_dm.get_attribute("body", "class") == "docs-view-guide"
                 assert err_cdm == [] and err_pdm == []
             finally:
                 ctx_dm.close()
