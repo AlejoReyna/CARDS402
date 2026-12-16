@@ -193,11 +193,11 @@
         phoneCode.classList.add('unmasking');
       });
 
-      // 6. Celular del hero: frames reales de las grabaciones MCP (Grokbot / Antigravity)
+      // 6. Celular del hero: frames reales de las grabaciones MCP (Grokbot / Gemini)
       const MCP_DEMOS = {
         grokbot: {
           title: 'Grokbot · MCP',
-          src: 'Grabación real · Grok Bot',
+          src: 'Grabación real · Grokbot',
           frames: [
             ['/assets/img/hero-grok-1.jpg', 'Abre Connect apps en Grok Bot.'],
             ['/assets/img/hero-grok-2.jpg', 'Add a custom connector: nombre CARDS402, tipo Remote HTTPS.'],
@@ -205,14 +205,14 @@
             ['/assets/img/hero-grok-4.jpg', 'CARDS402 queda Connected, listo para diseñar tarjetas.']
           ]
         },
-        antigravity: {
-          title: 'Antigravity · MCP',
-          src: 'Grabación real · Gemini (Google)',
+        gemini: {
+          title: 'Gemini · MCP',
+          src: 'Grabación real · Gemini',
           frames: [
-            ['/assets/img/hero-antigravity-1.jpg', 'Abre Inteligencia personalizada → Apps conectadas.'],
-            ['/assets/img/hero-antigravity-2.jpg', 'Pega la URL de tu servidor MCP de CARDS402.'],
-            ['/assets/img/hero-antigravity-3.jpg', 'Autoriza con el token MCP de tu comercio.'],
-            ['/assets/img/hero-antigravity-4.jpg', 'Guarda la app: las herramientas de diseño quedan disponibles.']
+            ['/assets/img/hero-gemini-1.jpg', 'Abre Inteligencia personalizada → Apps conectadas.'],
+            ['/assets/img/hero-gemini-2.jpg', 'Pega la URL de tu servidor MCP de CARDS402.'],
+            ['/assets/img/hero-gemini-3.jpg', 'Autoriza con el token MCP de tu comercio.'],
+            ['/assets/img/hero-gemini-4.jpg', 'Guarda la app: las herramientas de diseño quedan disponibles.']
           ]
         }
       };
