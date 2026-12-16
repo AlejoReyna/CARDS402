@@ -84,6 +84,14 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
     assert 'class="lockup-braille-svg"' in html
     assert "\u2800" not in html
 
+    # Hero: descarga del bundle visible y celular solo con Grokbot y Gemini
+    trozo_hero = html[html.index('class="hero"'):html.index('id="monetta-caso"')]
+    assert 'id="hero-download-bundle"' in trozo_hero
+    assert "github.com/AlejoReyna/CARDS402/archive/refs/heads/main.zip" in trozo_hero
+    assert 'data-mcp="grokbot"' in trozo_hero
+    assert 'data-mcp="gemini"' in trozo_hero
+    assert 'data-mcp="chatgpt"' not in trozo_hero
+
     # Logo de pey en línea con respaldo tipográfico
     assert "docs.pey.mx/img/logo.svg" in html
 
@@ -124,6 +132,7 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
     for ruta_binaria, tipo in (
         ("/assets/img/shopify-logo.png", "image/png"),
         ("/assets/img/miguel-poster.jpg", "image/jpeg"),
+        *((f"/assets/img/hero-{c}-{i}.jpg", "image/jpeg") for c in ("grok", "gemini") for i in range(1, 5)),
         ("/assets/videos/gemini-setup.mp4", "video/mp4"),
         ("/assets/videos/codex-setup.mp4", "video/mp4"),
         ("/assets/videos/grok-setup.mp4", "video/mp4"),
