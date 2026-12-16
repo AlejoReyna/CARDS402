@@ -58,7 +58,9 @@ Las variables de topes pueden omitirse; el workflow usa los defectos del Makefil
 
 ### 4. OIDC AWS (recomendado)
 
-1. En AWS IAM: proveedor OIDC `token.actions.githubusercontent.com` y rol con confianza restringida al repo `AlejoReyna/tarjetitas` (ajusta org/repo).
+1. En AWS IAM: proveedor OIDC `token.actions.githubusercontent.com` y rol con confianza restringida al repo `AlejoReyna/CARDS402` (antes `AlejoReyna/tarjetitas`; tras renombrar el repo hay que actualizar la condición o AWS rechaza `sts:AssumeRoleWithWebIdentity`). Como los jobs usan environments, la condición `token.actions.githubusercontent.com:sub` debe aceptar:
+   - `repo:AlejoReyna/CARDS402:environment:staging` (Deploy sitio público y Deploy a staging)
+   - `repo:AlejoReyna/CARDS402:environment:production` (Deploy a producción piloto)
 2. Política mínima: `cloudformation:*`, `lambda:*`, `apigateway:*`, `dynamodb:*`, `iam:PassRole`, `s3:*` sobre recursos del stack CDK bootstrap y `Tarjetitas*`, más `sts:AssumeRole` del bootstrap CDK.
 3. Guarda el ARN del rol en `AWS_ROLE_ARN`.
 
