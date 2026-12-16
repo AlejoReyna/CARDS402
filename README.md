@@ -1,5 +1,11 @@
 # Tarjetitas
 
+**UPDATES post-16 de diciembre de 2026** · **publicado el 16 de diciembre de 2026 a las 13:26 (hora de Monterrey, UTC-6)**
+
+- **Descarga desde el hero:** el botón **Descargar bundle (.zip)** ahora está en el hero de la landing y descarga el código real desde GitHub (`CARDS402-main.zip`). Los botones de descarga de las secciones de instalación también apuntan al mismo .zip y las instrucciones usan `unzip CARDS402-main.zip && cd CARDS402-main`.
+- **Celular del hero solo con Grokbot y Antigravity:** se quitó la opción de ChatGPT del mockup de celular del hero.
+- **Frames reales en lugar de placeholders:** el celular muestra 4 pasos con fotogramas reales de las grabaciones de configuración del conector MCP (`grok-setup.mp4` para Grokbot y `gemini-setup.mp4` para Antigravity), en `backend/src/tarjetitas/panel/assets/img/hero-*.jpg`, servidos por la lista blanca de `handlers/app.py`.
+
 **Premia y fideliza a tus clientes con tarjetas de regalo nativas de Shopify, cobradas con un solo push CoDi vía pey y entrega asistida por WhatsApp.**
 
 > **Convención para agentes (Monetta staging):**
