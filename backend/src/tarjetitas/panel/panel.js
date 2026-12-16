@@ -29,6 +29,18 @@
       return String(iso).slice(11, 16);
     }
   };
+  const fechaGaleria = (iso) => {
+    if (!iso) return "";
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace("T", " ");
+      const fecha = d.toLocaleDateString("es-MX", { day: "2-digit", month: "short" });
+      const hora = d.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+      return `${fecha} · ${hora}`;
+    } catch (_e) {
+      return String(iso).slice(0, 16).replace("T", " ");
+    }
+  };
   const iniciales = (nombre) => {
     const partes = String(nombre || "TT").trim().split(/\s+/).filter(Boolean);
     if (!partes.length) return "TT";
@@ -271,17 +283,17 @@
               <strong>${esc(r.saldo_tarjetas_texto || mxn(r.saldo_tarjetas))}</strong>
             </div>
             <div class="tt-ledger-row">
-              <span>Tarifa de emisión (${r.n} × ${mxn(r.tarifa_por_tarjeta)})</span>
+              <span>Comisión CoDi (${r.n} × ${mxn(r.tarifa_por_tarjeta)})</span>
               <strong>${esc(r.tarifa_texto || mxn(r.tarifa))}</strong>
             </div>
             <div class="tt-ledger-divider"></div>
             <div class="tt-ledger-row total">
-              <span>Cargo CoDi</span>
+              <span>Cargo CoDi vía pey</span>
               <strong>${esc(r.cobro_texto || mxn(r.cobro))}</strong>
             </div>
             <p class="tt-ledger-note">
-              Tu tienda respalda los <strong>${esc(r.saldo_tarjetas_texto || mxn(r.saldo_tarjetas))}</strong> en regalos.
-              Solo pagas <strong>${esc(r.cobro_texto || mxn(r.cobro))}</strong> por la emisión del lote.
+              El pago CoDi vía pey de <strong>${esc(r.cobro_texto || mxn(r.cobro))}</strong> (0% comisión)
+              fondea directamente los <strong>${esc(r.saldo_tarjetas_texto || mxn(r.saldo_tarjetas))}</strong> en tarjetas de regalo.
             </p>
             ${cupoTxt ? `<div class="tt-hint" style="margin:0">${esc(cupoTxt)}</div>` : ""}
           </div>
@@ -396,18 +408,26 @@
   function _mostrarLogoCabecera(url, nombreFallback) {
     const img = $("app-mark-logo");
     const marcaIniciales = $("app-mark-iniciales");
+    const nombreEl = $("app-mark-nombre");
     const mark = $("app-mark");
     if (!mark) return;
+    const nombreTexto = String(nombreFallback || "").trim() || (ES_DEMO ? "Café Nube" : "Tu tienda");
     const mostrarIniciales = () => {
       if (img) {
         img.classList.add("oculto");
         img.removeAttribute("src");
       }
       if (marcaIniciales) {
-        marcaIniciales.textContent = iniciales(nombreFallback || "TT");
+        marcaIniciales.textContent = iniciales(nombreTexto || "TT");
         marcaIniciales.classList.remove("oculto");
       }
-      mark.style.background = "var(--tt-brand)";
+      if (nombreEl) {
+        nombreEl.textContent = nombreTexto;
+        nombreEl.classList.remove("oculto");
+      }
+      mark.classList.add("es-chip");
+      mark.classList.remove("con-logo");
+      mark.style.background = "transparent";
     };
     if (!img || !url) {
       mostrarIniciales();
@@ -416,6 +436,9 @@
     img.onload = () => {
       img.classList.remove("oculto");
       if (marcaIniciales) marcaIniciales.classList.add("oculto");
+      if (nombreEl) nombreEl.classList.add("oculto");
+      mark.classList.remove("es-chip");
+      mark.classList.add("con-logo");
       mark.style.background = "transparent";
     };
     img.onerror = () => mostrarIniciales();
@@ -475,6 +498,7 @@
   let disenoLote = null;
   let disenoBorrador = null;
   let asistenteDisenoPack = null;
+  let galeriaSeleccionadaId = null;
   let logoImg = null;
   let fondoImg = null;
   let logoActivoId = null;
@@ -830,7 +854,8 @@
     const badge = $("diseno-estado-lote");
     if (badge) {
       badge.textContent = sinAplicar ? "Cambios sin aplicar" : "En este lote: diseño aplicado";
-      badge.className = `tt-badge ${sinAplicar ? "warning" : "info"}`;
+      badge.className = `tt-estado-interno ${sinAplicar ? "con-cambios" : "aplicado"}`;
+      badge.setAttribute("data-estado-lote", sinAplicar ? "sin-aplicar" : "aplicado");
     }
     const acceso = $("diseno-acceso-estado");
     if (acceso) acceso.textContent = sinAplicar ? "· Cambios sin aplicar" : "";
@@ -857,7 +882,7 @@
     personas.forEach((p, i) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "tt-btn sm";
+      b.className = "tt-rec-pill";
       b.setAttribute("aria-pressed", String(i === personaDisenoIdx));
       b.textContent = `${p.nombre || `Destinatario ${i + 1}`} · ${mxn(p.monto)}`;
       b.addEventListener("click", () => {
@@ -936,6 +961,11 @@
     document.querySelectorAll("[data-diseno-vista]").forEach((b) => {
       b.setAttribute("aria-pressed", String(b.dataset.disenoVista === vistaDiseno));
     });
+    const switchEl = $("diseno-switch");
+    if (switchEl) {
+      const idx = ["card", "mobile", "batch"].indexOf(vistaDiseno);
+      switchEl.style.setProperty("--seg-idx", String(idx < 0 ? 0 : idx));
+    }
     const device = $("diseno-device");
     if (device) device.classList.toggle("es-movil", vistaDiseno === "mobile");
     if ($("diseno-movil-saludo")) {
@@ -1166,7 +1196,9 @@
     disenoLote = clonarDiseno(disenoBorrador);
     escribirControlesDiseno(disenoBorrador);
     persistirDisenoLocal();
+    galeriaSeleccionadaId = null;
     renderDiseno();
+    if (typeof renderGaleriaMcp === "function") renderGaleriaMcp();
     if (cotizacionRevisada && !igualDiseno(anterior, disenoLote)) {
       invalidarVistaPrevia();
       aviso("Volviste a la marca guardada. Revisa de nuevo el reparto antes de cobrar.", "warning");
@@ -1186,6 +1218,7 @@
       DISENO_PLANTILLAS.forEach((p) => {
         const b = document.createElement("button");
         b.type = "button";
+        b.className = "tt-tpl-btn";
         b.setAttribute("aria-pressed", "false");
         const c = document.createElement("canvas");
         c.width = 144; c.height = 90;
@@ -1205,6 +1238,7 @@
       DISENO_PALETAS.forEach((pal) => {
         const b = document.createElement("button");
         b.type = "button";
+        b.className = "tt-swatch-btn";
         b.setAttribute("aria-label", `Paleta ${pal[0]}`);
         pal.slice(1).forEach((color) => {
           const s = document.createElement("span");
@@ -1335,6 +1369,7 @@
     escribirControlesDiseno(disenoBorrador);
     renderPersonasDiseno();
     renderDiseno();
+    renderGaleriaMcp();
   }
 
   function ocultarBannerAsistente() {
@@ -1353,9 +1388,92 @@
     banner.classList.remove("oculto");
   }
 
-  function integrarAsistenteDiseno(pack) {
+  function galeriaMCP() {
+    if (!estadoServidor) return [];
+    const lista = Array.isArray(estadoServidor.asistente_diseno_galeria)
+      ? estadoServidor.asistente_diseno_galeria.slice()
+      : [];
+    const packs = lista.filter((p) => p && p.diseno && typeof p.diseno === "object");
+    if (!packs.length && estadoServidor.asistente_diseno && estadoServidor.asistente_diseno.diseno) {
+      packs.push(estadoServidor.asistente_diseno);
+    }
+    return packs;
+  }
+
+  function renderGaleriaMcp() {
+    const grid = $("mcp-galeria");
+    if (!grid) return;
+    const vacio = $("mcp-galeria-vacia");
+    const pill = $("mcp-count-pill");
+    const packs = galeriaMCP();
+    if (pill) pill.textContent = `${packs.length} ${packs.length === 1 ? "diseño" : "diseños"}`;
+    grid.replaceChildren();
+    if (vacio) vacio.classList.toggle("oculto", packs.length > 0);
+    const personas = personasEditor();
+    const persona = personas[0] || { nombre: "Sofía Hernández", monto: 10000 };
+    packs.forEach((pack) => {
+      const dis = normalizarDisenoCliente(pack.diseno, "");
+      const id = String(pack.id || pack.titulo || "mcp");
+      const titulo = String(pack.titulo || dis.nombre_visible || "Diseño MCP");
+      const agente = String(pack.agente || "Asistente MCP");
+      const fecha = fechaGaleria(pack.actualizado);
+      const activo = galeriaSeleccionadaId === id;
+      const card = document.createElement("div");
+      card.className = "tt-mcp-card";
+      card.dataset.mcpId = id;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tt-mcp-card-btn";
+      btn.dataset.mcpId = id;
+      btn.setAttribute("aria-pressed", String(activo));
+      btn.setAttribute("aria-label", `Usar diseño ${titulo}${agente ? ` de ${agente}` : ""}`);
+      const thumb = document.createElement("span");
+      thumb.className = "tt-mcp-thumb";
+      const c = document.createElement("canvas");
+      c.width = 240;
+      c.height = 143;
+      c.setAttribute("aria-hidden", "true");
+      try {
+        dibujarTarjeta(c, { ...dis, dedicatoria: dis.dedicatoria || "" }, persona, { mini: true, logoImg: null, fondoImg: null });
+      } catch (_e) { /* miniatura decorativa */ }
+      thumb.appendChild(c);
+      const meta = document.createElement("span");
+      meta.className = "tt-mcp-card-meta";
+      const nombre = document.createElement("span");
+      nombre.className = "tt-mcp-card-name";
+      nombre.textContent = titulo;
+      const src = document.createElement("span");
+      src.className = "tt-mcp-card-src";
+      src.textContent = "MCP";
+      meta.append(nombre, src);
+      const sub = document.createElement("span");
+      sub.className = "tt-mcp-card-sub";
+      sub.textContent = fecha ? `${agente} · ${fecha}` : agente;
+      btn.append(thumb, meta, sub);
+      btn.addEventListener("click", () => {
+        galeriaSeleccionadaId = id;
+        integrarAsistenteDiseno(pack, true);
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "tt-mcp-del-btn";
+      del.dataset.mcpDel = id;
+      del.setAttribute("aria-label", `Descartar ${titulo}`);
+      del.textContent = "×";
+      del.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        eliminarPackMCP(pack);
+      });
+      card.append(btn, del);
+      grid.appendChild(card);
+    });
+  }
+
+  function integrarAsistenteDiseno(pack, desdeGaleria = false) {
     if (!pack || !pack.diseno || !editorDisenoListo) return;
     asistenteDisenoPack = pack;
+    if (pack.id) galeriaSeleccionadaId = String(pack.id);
     const nombre = pack.diseno.nombre_visible
       || (estadoServidor && estadoServidor.tienda && (estadoServidor.tienda.nombre || estadoServidor.tienda.tienda))
       || "";
@@ -1378,20 +1496,58 @@
     escribirControlesDiseno(disenoBorrador);
     renderPersonasDiseno();
     renderDiseno();
-    mostrarBannerAsistente(pack);
+    renderGaleriaMcp();
+    if (!desdeGaleria || $("asistente-diseno-banner")) mostrarBannerAsistente(pack);
     aplicarCabeceraComercio(disenoBorrador, estadoServidor && estadoServidor.tienda);
   }
 
+  async function eliminarPackMCP(pack) {
+    const id = pack && pack.id ? String(pack.id) : "";
+    if (!id) return false;
+    try {
+      await apiPanel("/diseno/asistente/descartar", { method: "POST", body: JSON.stringify({ id }) });
+    } catch (e) {
+      aviso(e.message, "critical");
+      return false;
+    }
+    const restantes = galeriaMCP().filter((p) => String(p.id || "") !== id);
+    if (estadoServidor) {
+      if (restantes.length) {
+        estadoServidor.asistente_diseno_galeria = restantes;
+        estadoServidor.asistente_diseno = restantes[0];
+      } else {
+        delete estadoServidor.asistente_diseno_galeria;
+        delete estadoServidor.asistente_diseno;
+      }
+    }
+    const eraActual = galeriaSeleccionadaId === id
+      || (asistenteDisenoPack && String(asistenteDisenoPack.id || "") === id);
+    if (eraActual) {
+      asistenteDisenoPack = null;
+      galeriaSeleccionadaId = null;
+      ocultarBannerAsistente();
+      descartarDiseno();
+    } else if (restantes.length && estadoServidor && estadoServidor.asistente_diseno) {
+      mostrarBannerAsistente(estadoServidor.asistente_diseno);
+    } else {
+      ocultarBannerAsistente();
+    }
+    renderGaleriaMcp();
+    return true;
+  }
+
   async function descartarAsistenteDiseno() {
+    const pack = asistenteDisenoPack
+      || (estadoServidor && estadoServidor.asistente_diseno)
+      || galeriaMCP()[0];
+    if (pack && pack.id) {
+      const ok = await eliminarPackMCP(pack);
+      if (ok) aviso("Sugerencia del asistente descartada; volviste a la marca guardada.", "info");
+      return;
+    }
     ocultarBannerAsistente();
     asistenteDisenoPack = null;
     if (estadoServidor) delete estadoServidor.asistente_diseno;
-    try {
-      if (!ES_DEMO) await apiPanel("/diseno/asistente/descartar", { method: "POST" });
-    } catch (e) {
-      aviso(e.message, "critical");
-      return;
-    }
     descartarDiseno();
     aviso("Sugerencia del asistente descartada; volviste a la marca guardada.", "info");
   }
@@ -1445,22 +1601,14 @@
     if (ES_DEMO) await restaurarDisenoLocalDemo();
     renderDiseno();
 
-    if ($("entorno-badge") && !ES_DEMO) {
-      if (estadoServidor.staging_solo_lectura) {
-        $("entorno-badge").textContent = "Staging · Solo lectura";
-      } else if (estadoServidor.entorno === "produccion") {
-        $("entorno-badge").textContent = "Tarjetas de regalo";
-        $("entorno-badge").className = "tt-badge success";
-      } else {
-        $("entorno-badge").textContent = `Regalar · Push CoDi · ${estadoServidor.entorno}`;
-        $("entorno-badge").className = "tt-badge info";
-      }
-    }
+    if ($("entorno-badge")) $("entorno-badge").classList.add("oculto");
     if (estadoServidor.asistente_diseno) {
       integrarAsistenteDiseno(estadoServidor.asistente_diseno);
     } else {
       ocultarBannerAsistente();
+      galeriaSeleccionadaId = null;
     }
+    renderGaleriaMcp();
 
     aplicarCabeceraComercio(
       estadoServidor.asistente_diseno ? disenoBorrador : disenoGuardado,
@@ -1482,7 +1630,7 @@
     const tbody = $("lotes");
     if (!tbody) return;
     if (!lotes.length) {
-      tbody.innerHTML = `<tr><td colspan="8" style="color:#616161">Todavía no hay lotes. ${ES_DEMO ? "Usa «Probar con tres regalos» arriba para iniciar en un clic." : "Arma tu primer lote arriba."}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" style="color:var(--tt-text-3)">Todavía no hay lotes. ${ES_DEMO ? "Usa «Probar con tres regalos» arriba para iniciar en un clic." : "Arma tu primer lote arriba."}</td></tr>`;
       return;
     }
     tbody.innerHTML = lotes.map((l) => `
@@ -1495,7 +1643,7 @@
         <td class="mono"><strong>${mxn(l.monto_cobro)}</strong></td>
         <td>
           ${badge(l.estado)}
-          ${l.alerta ? `<div style="font-size:11.5px;color:#8e0b21;margin-top:3px">${esc(l.alerta)}</div>` : ""}
+          ${l.alerta ? `<div style="font-size:11.5px;color:var(--tt-danger-fg);margin-top:3px">${esc(l.alerta)}</div>` : ""}
         </td>
         <td><button type="button" class="tt-btn sm" data-abrir-lote="${esc(l.lote_id)}">Ver</button></td>
       </tr>`).join("");
@@ -1621,7 +1769,7 @@
           csvCache = { clave: claveCsv, texto: txt };
           renderVistaPreviaLateral();
         }).catch((e) => {
-          cont.innerHTML = `<p class="tt-hint" style="color:#8e0b21">${esc(e.message)}</p>`;
+          cont.innerHTML = `<p class="tt-hint" style="color:var(--tt-danger-fg)">${esc(e.message)}</p>`;
         });
         return;
       }
@@ -1813,7 +1961,7 @@
       const emitidasCount = r.tarjetas.filter((t) => t.estado === "emitida").length;
       const tiempoTxt = l.emision_ms ? ` · ${l.emision_ms} ms` : "";
       $("h-detalle").textContent = `Tarjetas del lote #${l.num_ref}`;
-      $("detalle-sub").textContent = `${emitidasCount}/${l.n} tarjetas emitidas · Saldo ${mxn(l.total)} · Tarifa/CoDi ${mxn(l.monto_cobro)}${tiempoTxt}`;
+      $("detalle-sub").textContent = `${emitidasCount}/${l.n} tarjetas emitidas · Saldo ${mxn(l.total)} · Cargo CoDi ${mxn(l.monto_cobro)}${tiempoTxt}`;
       $("detalle-badge").innerHTML = badge(l.estado);
 
       const elAlerta = $("detalle-alerta");
@@ -1877,7 +2025,7 @@
             <td>${para}</td>
             <td class="tt-nowrap">
               <strong class="mono">${mxn(t.monto)}</strong><br>
-              <small class="mono tt-nowrap" style="color:#616161">${esc(refTxt)}</small>
+              <small class="mono tt-nowrap" style="color:var(--tt-text-3)">${esc(refTxt)}</small>
             </td>
             <td>
               ${badge(t.estado)}

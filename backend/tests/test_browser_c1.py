@@ -71,7 +71,7 @@ def _nueva_pagina(browser, base_url: str, viewport: dict[str, int]):
 
 
 def test_browser_c1_respuesta_retrasada_vista_previa_descartada_y_cotizacion_vinculada(browser, servidor_demo):
-    """Reproduce P0 UI ($45 -> $15): respuesta retrasada de vista previa nunca habilita un cobro obsoleto."""
+    """Reproduce P0 UI: respuesta retrasada de vista previa nunca habilita un cobro obsoleto."""
     ctx, page, err_c, err_p, externas = _nueva_pagina(browser, servidor_demo, {"width": 1280, "height": 800})
     try:
         page.goto(f"{servidor_demo}/demo", wait_until="networkidle")
@@ -105,7 +105,7 @@ def test_browser_c1_respuesta_retrasada_vista_previa_descartada_y_cotizacion_vin
             };
         }""")
 
-        # 1) Rellenar 3 tarjetas ($45) y lanzar vista previa que quedará retenida
+        # 1) Rellenar 3 tarjetas ($100 de saldo) y lanzar vista previa que quedará retenida
         page.fill("#n", "3")
         page.fill("#total", "100")
         page.fill("#telefono", "8112345678")
@@ -113,23 +113,23 @@ def test_browser_c1_respuesta_retrasada_vista_previa_descartada_y_cotizacion_vin
         page.click("#btn-previa")
         page.wait_for_function("() => window.__previaInterceptada === true")
 
-        # 2) Mientras está en vuelo la respuesta de $45, el comercio edita el formulario a 1 tarjeta ($15)
+        # 2) Mientras está en vuelo la respuesta, el comercio edita el formulario a 1 tarjeta
         page.fill("#n", "1")
         page.fill("#destinatarios", "Ana, 8112345678")
 
-        # 3) Liberar la respuesta antigua de $45
+        # 3) Liberar la respuesta antigua de la vista previa
         page.evaluate("() => window.__liberarPrevia && window.__liberarPrevia()")
         page.wait_for_timeout(300)
 
-        # La respuesta antigua de $45 DEBE descartarse y #btn-cobrar permanecer deshabilitado
+        # La respuesta antigua DEBE descartarse y #btn-cobrar permanecer deshabilitado
         assert page.locator("#btn-cobrar").is_disabled()
-        assert "$45.00" not in page.locator("#btn-cobrar").inner_text()
+        assert "$0.01" not in page.locator("#btn-cobrar").inner_text()
 
-        # 4) Nueva vista previa para 1 tarjeta ($15) y autorización de cobro vinculada
+        # 4) Nueva vista previa para 1 tarjeta ($100 de saldo, cobro fijo $0.01) y autorización vinculada
         page.click("#btn-previa")
         page.wait_for_selector("#resumen:not(.oculto)")
         assert not page.locator("#btn-cobrar").is_disabled()
-        assert "$15.00" in page.locator("#btn-cobrar").inner_text()
+        assert "$0.01" in page.locator("#btn-cobrar").inner_text()
 
         page.click("#btn-cobrar")
         page.wait_for_selector("#simulador-codi:not(.oculto)")

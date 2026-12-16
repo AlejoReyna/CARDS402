@@ -58,7 +58,7 @@ def test_c1_cotizacion_rechaza_cambio_de_tarifa_y_alteracion_antes_de_pey(ctx):
     previa = _cotizar(payload)
     assert previa.get("cotizacion_token"), "vista-previa debe emitir cotizacion_token firmado"
 
-    # 1) Cambia la tarifa del servidor entre vista previa ($45) y creación ($60) -> rechazar antes de pey
+    # 1) Cambia la tarifa del servidor entre vista previa ($0) y creación ($60) -> rechazar antes de pey
     ctx.cfg = replace(ctx.cfg, tarifa_centavos=2000)
     st, r = api(
         "POST", "/api/lotes",
@@ -68,7 +68,7 @@ def test_c1_cotizacion_rechaza_cambio_de_tarifa_y_alteracion_antes_de_pey(ctx):
     assert st in (400, 409) and len(ctx.pey_falso.cobros) == 0
 
     # 2) Alterar destinatarios o cantidad frente a la cotización -> rechazar antes de pey
-    ctx.cfg = replace(ctx.cfg, tarifa_centavos=1500)
+    ctx.cfg = replace(ctx.cfg, tarifa_centavos=0)
     st2, _ = api(
         "POST", "/api/lotes",
         {**payload, "n": 1, "destinatarios": [{"nombre": "Ana", "whatsapp": "8112345678"}],

@@ -107,11 +107,13 @@ class AlmacenMcp:
             b = self._borradores.get(tienda)
             return copy.deepcopy(b) if b else None
 
-    def guardar_borrador_lote(self, tienda: str, diseno: dict) -> dict:
+    def guardar_borrador_lote(self, tienda: str, diseno: dict, meta: dict | None = None) -> dict:
         """Solo «Diseño de este lote»; no toca marca_version ni ítems de lote."""
         with self._lock:
             copia = copy.deepcopy(diseno)
             self._borradores[tienda] = copia
+            if hasattr(self.repo, "guardar_mcp_borrador"):
+                self.repo.guardar_mcp_borrador(tienda, copia, meta or {})
             return copy.deepcopy(copia)
 
     def activo_de_tienda(self, tienda: str, activo_id: str) -> dict | None:
@@ -185,9 +187,9 @@ class AlmacenPuente:
         t = self.verificar_tienda(tienda)
         return self._cliente.borrador(t)
 
-    def guardar_borrador_lote(self, tienda: str, diseno: dict) -> dict:
+    def guardar_borrador_lote(self, tienda: str, diseno: dict, meta: dict | None = None) -> dict:
         t = self.verificar_tienda(tienda)
-        guardado = self._cliente.guardar_borrador(diseno, t)
+        guardado = self._cliente.guardar_borrador(diseno, t, meta)
         self.repo.invalidar_cache(t)
         return copy.deepcopy(guardado)
 
