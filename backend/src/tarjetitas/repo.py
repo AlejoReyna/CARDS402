@@ -296,23 +296,102 @@ class Repo:
         diseno = r.get("diseno")
         return _limpio(diseno) if isinstance(diseno, dict) else None
 
-    def guardar_mcp_borrador(self, tienda: str, diseno: dict) -> None:
+    def guardar_mcp_borrador(self, tienda: str, diseno: dict, meta: dict | None = None) -> str:
+        ahora = ahora_iso()
+        meta = meta or {}
+        borrador_id = str(meta.get("id") or "").strip() or f"mcp-{secrets.token_hex(6)}"
+        titulo = str(meta.get("titulo") or "").strip()[:80] or str(diseno.get("nombre_visible") or "Diseño MCP")[:80]
+        origen = str(meta.get("origen") or meta.get("cliente") or "Asistente MCP").strip()[:60] or "Asistente MCP"
+        actual = self.t.get_item(Key={"PK": f"TIENDA#{tienda}", "SK": "MCP_BORRADOR"}).get("Item")
+        galeria: list[dict] = []
+        if actual and isinstance(actual.get("galeria"), list):
+            galeria = [
+                g for g in _limpio({"galeria": actual["galeria"]})["galeria"]
+                if isinstance(g, dict) and isinstance(g.get("diseno"), dict)
+            ]
+        galeria = [g for g in galeria if g.get("id") != borrador_id]
+        entrada = {
+            "id": borrador_id,
+            "titulo": titulo,
+            "origen": origen,
+            "actualizado": ahora,
+            "diseno": diseno,
+        }
+        galeria.insert(0, entrada)
+        galeria = galeria[:12]
         self.t.put_item(Item={
             "PK": f"TIENDA#{tienda}",
             "SK": "MCP_BORRADOR",
             "tienda": tienda,
             "diseno": diseno,
-            "actualizado": ahora_iso(),
+            "actualizado": ahora,
+            "borrador_id": borrador_id,
+            "titulo": titulo,
+            "origen": origen,
+            "galeria": galeria,
         })
+        return borrador_id
 
     def meta_mcp_borrador(self, tienda: str) -> dict | None:
         r = self.t.get_item(Key={"PK": f"TIENDA#{tienda}", "SK": "MCP_BORRADOR"}).get("Item")
         if not r or not isinstance(r.get("diseno"), dict):
             return None
-        return {"diseno": _limpio(r["diseno"]), "actualizado": r.get("actualizado")}
+        return {
+            "diseno": _limpio(r["diseno"]),
+            "actualizado": r.get("actualizado"),
+            "borrador_id": r.get("borrador_id"),
+            "titulo": r.get("titulo"),
+            "origen": r.get("origen"),
+        }
 
-    def eliminar_mcp_borrador(self, tienda: str) -> None:
-        self.t.delete_item(Key={"PK": f"TIENDA#{tienda}", "SK": "MCP_BORRADOR"})
+    def mcp_galeria(self, tienda: str) -> list[dict]:
+        r = self.t.get_item(Key={"PK": f"TIENDA#{tienda}", "SK": "MCP_BORRADOR"}).get("Item")
+        if not r:
+            return []
+        crudo = r.get("galeria")
+        entradas = _limpio({"galeria": crudo if isinstance(crudo, list) else []})["galeria"]
+        salida = [
+            g for g in entradas
+            if isinstance(g, dict) and isinstance(g.get("diseno"), dict)
+        ]
+        if not salida and isinstance(r.get("diseno"), dict):
+            salida = [{
+                "id": r.get("borrador_id") or "mcp-actual",
+                "titulo": r.get("titulo") or "",
+                "origen": r.get("origen") or "Asistente MCP",
+                "actualizado": r.get("actualizado"),
+                "diseno": _limpio(r["diseno"]),
+            }]
+        return salida
+
+    def eliminar_mcp_borrador(self, tienda: str, borrador_id: str | None = None) -> None:
+        if not borrador_id:
+            self.t.delete_item(Key={"PK": f"TIENDA#{tienda}", "SK": "MCP_BORRADOR"})
+            return
+        r = self.t.get_item(Key={"PK": f"TIENDA#{tienda}", "SK": "MCP_BORRADOR"}).get("Item")
+        if not r:
+            return
+        crudo = r.get("galeria")
+        entradas = _limpio({"galeria": crudo if isinstance(crudo, list) else []})["galeria"]
+        restantes = [
+            g for g in entradas
+            if isinstance(g, dict) and isinstance(g.get("diseno"), dict) and g.get("id") != borrador_id
+        ]
+        if not restantes:
+            self.t.delete_item(Key={"PK": f"TIENDA#{tienda}", "SK": "MCP_BORRADOR"})
+            return
+        ultimo = restantes[0]
+        self.t.put_item(Item={
+            "PK": f"TIENDA#{tienda}",
+            "SK": "MCP_BORRADOR",
+            "tienda": tienda,
+            "diseno": ultimo["diseno"],
+            "actualizado": ultimo.get("actualizado") or ahora_iso(),
+            "borrador_id": ultimo.get("id"),
+            "titulo": ultimo.get("titulo") or "",
+            "origen": ultimo.get("origen") or "Asistente MCP",
+            "galeria": restantes,
+        })
 
     def marcar_pey_conectada(self, tienda: str) -> None:
         self.t.update_item(Key={"PK": f"TIENDA#{tienda}", "SK": "META"},

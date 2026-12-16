@@ -4,7 +4,7 @@
   "context": {
     "entorno": "simulacion",
     "emisor": "giftcard_api",
-    "tarifa_centavos": "1500",
+    "tarifa_centavos": "0",
     "shopify_api_version": "2026-10",
     "operacion_real_habilitada": "0",
     "cobro_real_habilitado": "0",

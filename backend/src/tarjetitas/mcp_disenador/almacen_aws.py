@@ -59,11 +59,17 @@ class AlmacenAws:
             return copy.deepcopy(b) if b else None
         return None
 
-    def guardar_borrador_lote(self, tienda: str, diseno: dict) -> dict:
+    def guardar_borrador_lote(self, tienda: str, diseno: dict, meta: dict | None = None) -> dict:
         self.verificar_tienda(tienda)
         copia = copy.deepcopy(diseno)
         if hasattr(self.repo, "guardar_mcp_borrador"):
-            self.repo.guardar_mcp_borrador(tienda, copia)
+            if meta:
+                try:
+                    self.repo.guardar_mcp_borrador(tienda, copia, meta)
+                except TypeError:
+                    self.repo.guardar_mcp_borrador(tienda, copia)
+            else:
+                self.repo.guardar_mcp_borrador(tienda, copia)
         return copy.deepcopy(copia)
 
     def activo_de_tienda(self, tienda: str, activo_id: str) -> dict | None:

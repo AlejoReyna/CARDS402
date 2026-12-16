@@ -78,17 +78,32 @@ def test_texto_y_numero_para_pey():
     assert d.formato_mxn(123456) == "$1,234.56"
 
 
-def test_monto_a_cobrar_sin_modo_un_centavo():
-    assert d.monto_a_cobrar("regalar", 10000, 4500) == 4500
-    assert d.monto_a_cobrar("vender", 50000, 15000) == 50000
+def test_monto_a_cobrar_siempre_es_un_centavo():
+    # Sin importar el saldo total ni la comisión, el cobro CoDi vía pey es siempre $0.01 (1 centavo).
+    for total in (5000, 10000, 50000, 77700, 89000, 100000):
+        assert d.monto_a_cobrar("regalar", total, 0) == 1
+        assert d.monto_a_cobrar("vender", total, 0) == 1
+    assert d.monto_a_cobrar("regalar", 10000, 4500) == 1
+    assert d.monto_a_cobrar("vender", 50000, 15000) == 1
+    assert d.centavos_a_pesos_numero(d.COBRO_FIJO_CENTAVOS) == 0.01
 
 
-def test_resumen_separa_saldo_tarifa_y_cargo_codi():
+def test_resumen_separa_saldo_comision_y_cargo_codi():
     r = d.resumen("regalar", [3334, 3333, 3333], 4500)
     assert r["saldo_tarjetas"] == 10000
     assert r["tarifa"] == 4500
-    assert r["cobro"] == 4500
-    assert "Saldo en tarjetas $100.00" in r["texto"]
-    assert "Tarifa Tarjetitas $45.00" in r["texto"]
-    assert "Cargo CoDi $45.00" in r["texto"]
+    assert r["cobro"] == 1
+    assert "Saldo fondeado en tarjetas $100.00" in r["texto"]
+    assert "Comisión CoDi $45.00" in r["texto"]
+    assert "Cargo CoDi vía pey $0.01" in r["texto"]
+    assert "Tarjetitas" not in r["texto"]
     assert [g["texto"] for g in r["reparto"]] == ["1 × $33.34", "2 × $33.33"]
+
+
+def test_resumen_una_tarjeta_de_diez_pesos_sin_comision():
+    r = d.resumen("regalar", [1000], 0)
+    assert r["saldo_tarjetas"] == 1000 and r["tarifa"] == 0 and r["cobro"] == 1
+    assert r["cobro_texto"] == "$0.01"
+    assert "Saldo fondeado en tarjetas $10.00" in r["texto"]
+    assert "Comisión CoDi $0.00" in r["texto"]
+    assert "Cargo CoDi vía pey $0.01" in r["texto"]

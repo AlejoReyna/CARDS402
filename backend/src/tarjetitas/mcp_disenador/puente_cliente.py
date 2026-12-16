@@ -77,9 +77,15 @@ class ClientePuente:
         b = res.get("borrador")
         return b if isinstance(b, dict) else None
 
-    def guardar_borrador(self, diseno: dict, tienda: str | None = None) -> dict:
+    def guardar_borrador(self, diseno: dict, tienda: str | None = None, meta: dict | None = None) -> dict:
         t = str(tienda or self._cfg.tienda).strip().lower()
-        res = self._peticion("POST", self._ruta_con_tienda("/api/mcp/borrador", t), {"tienda": t, "diseno": diseno})
+        cuerpo = {"tienda": t, "diseno": diseno}
+        if meta:
+            if meta.get("titulo"):
+                cuerpo["titulo"] = str(meta["titulo"])
+            if meta.get("origen"):
+                cuerpo["origen"] = str(meta["origen"])
+        res = self._peticion("POST", self._ruta_con_tienda("/api/mcp/borrador", t), cuerpo)
         b = res.get("borrador")
         if not isinstance(b, dict):
             raise ErrorPuente("No se guardó el borrador")

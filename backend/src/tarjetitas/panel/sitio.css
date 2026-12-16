@@ -2040,7 +2040,7 @@ footer { border-top: 1px solid var(--border); padding: 26px 0 38px; font-size: 1
 }
 
 .docs-main {
-  padding: 34px clamp(20px, 4vw, 52px) 72px;
+  padding: 24px clamp(20px, 4vw, 52px) 72px;
   min-width: 0;
 }
 .docs-article {
@@ -2436,4 +2436,287 @@ footer { border-top: 1px solid var(--border); padding: 26px 0 38px; font-size: 1
 }
 @media (max-width: 600px) {
   .docs-pager { grid-template-columns: 1fr; }
+}
+
+/* === Docs MCP Setup Video Card === */
+.docs-video-card {
+  margin: 16px 0 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.docs-video-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.docs-video-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--emerald);
+}
+.docs-video-wrap {
+  background: #09090b;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 12px;
+}
+.docs-video-wrap video {
+  width: 100%;
+  max-width: 560px;
+  max-height: 360px;
+  border-radius: 10px;
+  background: #000;
+  display: block;
+}
+
+/* === Docs Subdomain Header Badge & Portada Inicial (docs.cards402.xyz) === */
+.docs-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  letter-spacing: 0.02em;
+  margin-left: 2px;
+}
+.docs-portal-hero {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 40px 0 44px;
+}
+/* Hero y contenido son vistas separadas: la portada solo vive en la raíz
+   (/ o /docs); al abrir una guía, el workspace ocupa la pantalla completa. */
+body.docs-view-guide .docs-portal-hero { display: none; }
+#docs-workspace { scroll-margin-top: 64px; }
+.docs-portal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 48px;
+  align-items: center;
+}
+.docs-portal-left {
+  position: relative;
+  z-index: 1;
+}
+.docs-hero-watermark {
+  position: absolute;
+  right: -24px;
+  top: 50%;
+  transform: translateY(-50%) scale(1.85);
+  width: 300px;
+  height: auto;
+  opacity: 0.055;
+  pointer-events: none;
+  z-index: 0;
+}
+.docs-portal-kicker {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin: 0 0 18px;
+}
+.docs-portal-title {
+  font-family: var(--font-display);
+  font-size: clamp(36px, 4.8vw, 56px);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  color: var(--text);
+  margin: 0 0 18px;
+}
+.docs-portal-title .muted {
+  color: #71717a;
+}
+.docs-portal-sub {
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--text-2);
+  max-width: 48ch;
+  margin: 0 0 28px;
+}
+.docs-portal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.docs-portal-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: #09090b;
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid #09090b;
+  cursor: pointer;
+  text-decoration: none;
+  transition: transform 150ms ease, background 150ms ease;
+}
+.docs-portal-btn-primary:hover {
+  background: #27272a;
+  transform: translateY(-1px);
+}
+.docs-portal-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.docs-portal-btn-secondary:hover {
+  border-color: #09090b;
+  background: var(--surface);
+}
+.docs-portal-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.docs-portal-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* Right Column: Obsidian Interactive Code Card */
+.docs-code-preview-card {
+  position: relative;
+  z-index: 1;
+  background: #0c0c0e;
+  color: #f4f4f5;
+  border: 1px solid #27272a;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px -24px rgba(9, 9, 11, 0.28);
+}
+.docs-cpc-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #1f1f23;
+  background: #111114;
+}
+.docs-cpc-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+.docs-cpc-tab:hover {
+  color: #f4f4f5;
+}
+.docs-cpc-tab.active {
+  background: #27272a;
+  color: #ffffff;
+  border-color: #3f3f46;
+}
+.docs-cpc-pane {
+  padding: 16px 20px;
+}
+.docs-cpc-pane + .docs-cpc-pane {
+  border-top: 1px dashed #27272a;
+}
+.docs-cpc-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #71717a;
+  margin: 0 0 8px;
+}
+.docs-cpc-meta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: #a1a1aa;
+  margin: 0 0 10px;
+  word-break: break-all;
+}
+.docs-cpc-meta strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+.docs-cpc-status-ok {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: #34d399;
+  margin: 0 0 8px;
+}
+.docs-cpc-status-warn {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: #fbbf24;
+  margin: 0 0 8px;
+}
+.docs-cpc-pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: #e4e4e7;
+  overflow-x: auto;
+  white-space: pre;
+}
+.docs-cpc-pre .k { color: #a1a1aa; }
+.docs-cpc-pre .s { color: #34d399; }
+.docs-cpc-pre .n { color: #f4f4f5; font-weight: 600; }
+.docs-cpc-foot {
+  padding: 11px 20px;
+  border-top: 1px solid #1f1f23;
+  background: #111114;
+  font-size: 11.5px;
+  color: #71717a;
+  line-height: 1.45;
+}
+@media (max-width: 960px) {
+  .docs-portal-hero { padding: 28px 0 32px; }
+  .docs-portal-grid { grid-template-columns: 1fr; gap: 32px; }
+  .docs-hero-watermark { display: none; }
 }

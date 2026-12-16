@@ -87,9 +87,8 @@ def _enriquecer_resumen(resumen: dict) -> dict:
     salida["tarifa_texto"] = d.formato_mxn(resumen.get("tarifa", 0))
     salida["cobro_texto"] = d.formato_mxn(resumen.get("cobro", 0))
     salida["explicacion_contable"] = (
-        f"La tienda respalda {salida['saldo_tarjetas_texto']} en saldo de tarjetas. "
-        f"El cargo CoDi de {salida['cobro_texto']} es solo la tarifa de emisión "
-        f"({len(montos)} × {d.formato_mxn(resumen.get('tarifa_por_tarjeta', 0))}); no se suman."
+        f"Cargo CoDi vía pey de {salida['cobro_texto']} (0% comisión): el monto pagado "
+        f"fondea directamente {salida['saldo_tarjetas_texto']} en {len(montos)} tarjeta(s) de regalo."
     )
     filas = []
     dests = resumen.get("destinatarios") or []
@@ -148,7 +147,7 @@ def _vista_cobro(ctx: Contexto, metodo: str | None, qr: str | None) -> dict:
             vista["qr_svg"] = None
         vista["instrucciones"] = (
             "Muestra al comercio el QR (qr_svg) o el texto qr_string para escanear en la app bancaria CoDi. "
-            "Es solo la tarifa del lote, no el saldo de las tarjetas."
+            "El pago CoDi vía pey fondea exactamente el saldo de las tarjetas, con 0% de comisión."
         )
     return vista
 

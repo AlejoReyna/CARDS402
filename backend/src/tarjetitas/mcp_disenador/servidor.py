@@ -129,7 +129,7 @@ def crear_servidor() -> MCPServer:
             "Tras emisión: consultar_regalo (enlaces y mensajes) y exportar_entregas_csv. "
             "Si cobro sin celular y qr_habilitado, devuelve qr_svg y qr_string para CoDi. "
             "vista_previa PNG requiere Playwright (local); en AWS usa cotizar_regalo + urls_activos. "
-            "El saldo de tarjetas lo respalda la tienda; el cargo CoDi es solo la tarifa del lote."
+            "El pago CoDi vía pey fondea exactamente el saldo de las tarjetas, con 0% de comisión."
         ),
     )
 
@@ -317,7 +317,7 @@ def crear_servidor() -> MCPServer:
         }
 
     @mcp.tool(name="guardar_borrador")
-    def guardar_borrador(tienda: str, diseno: dict) -> dict:
+    def guardar_borrador(tienda: str, diseno: dict, titulo: str = "", origen: str = "") -> dict:
         """Guarda solo el borrador «Diseño de este lote»; no modifica la marca ni lotes emitidos."""
         almacen = obtener_almacen()
         try:
@@ -330,7 +330,12 @@ def crear_servidor() -> MCPServer:
             normalizado = dmod.referencias_activos_validas(normalizado, almacen.repo, t)
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
-        guardado = almacen.guardar_borrador_lote(t, normalizado)
+        meta = {}
+        if titulo:
+            meta["titulo"] = titulo
+        if origen:
+            meta["origen"] = origen
+        guardado = almacen.guardar_borrador_lote(t, normalizado, meta or None)
         return {
             "ok": True,
             "borrador": guardado,
@@ -340,7 +345,7 @@ def crear_servidor() -> MCPServer:
 
     @mcp.tool(name="consultar_panel")
     def consultar_panel_tool(tienda: str) -> dict:
-        """Estado del comercio: topes, tarifa, QR CoDi, borrador MCP y si staging es solo lectura."""
+        """Estado del comercio: topes, comisión (0%), QR CoDi, borrador MCP y si staging es solo lectura."""
         return consultar_panel(tienda)
 
     @mcp.tool(name="parsear_destinatarios")
@@ -360,7 +365,7 @@ def crear_servidor() -> MCPServer:
         diseno: dict | None = None,
         telefono_pago: str = "",
     ) -> dict:
-        """Calcula reparto, tarifa y cotizacion_token (equivale a «Ver reparto y tarifa» del panel)."""
+        """Calcula reparto, saldo/cargo CoDi con 0% de comisión y cotizacion_token (equivale a «Ver reparto y tarifa» del panel)."""
         return cotizar_regalo(
             tienda,
             n=n,
@@ -387,7 +392,7 @@ def crear_servidor() -> MCPServer:
         diseno: dict | None = None,
         telefono_pago: str = "",
     ) -> dict:
-        """Crea el regalo y solicita el único push o QR CoDi por la tarifa (no el saldo). Exige cotizar_regalo antes."""
+        """Crea el regalo y solicita el único push o QR CoDi por el saldo total de las tarjetas (0% comisión). Exige cotizar_regalo antes."""
         return autorizar_cobro_codi(
             tienda,
             n=n,
