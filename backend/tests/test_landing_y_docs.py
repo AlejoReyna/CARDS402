@@ -98,6 +98,8 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
     # Estructura narrativa del bundle vigente
     for ancla in (
         'id="monetta-caso"',
+        'id="demo-mcp"',
+        'id="demo-mcp-video"',
         'id="confiabilidad"',
         'id="simulador"',
         'id="configurar-mcp"',
@@ -128,10 +130,24 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
     pos_sim = html.index('id="simulador"')
     assert pos_hero < pos_monetta < pos_sim
 
+    # #demo-mcp justo debajo de #monetta-caso y antes de #probar, sin kicker verde:
+    # video a la izquierda y texto a la derecha
+    pos_demo = html.index('id="demo-mcp"')
+    pos_probar = html.index('id="probar"')
+    assert pos_monetta < pos_demo < pos_probar
+    trozo_demo = html[pos_demo:pos_probar]
+    assert "kicker" not in trozo_demo.lower()
+    assert "/assets/videos/cards402-demo.mp4" in trozo_demo
+    assert "/assets/img/cards402-demo-poster.jpg" in trozo_demo
+    assert 'id="demo-mcp-video"' in trozo_demo
+    assert "Del diseño por voz al cobro CoDi" in trozo_demo
+    assert trozo_demo.index("<video") < trozo_demo.index("<h2")
+
     # Binarios de la landing: imágenes y videos de la lista blanca
     for ruta_binaria, tipo in (
         ("/assets/img/shopify-logo.png", "image/png"),
         ("/assets/img/miguel-poster.jpg", "image/jpeg"),
+        ("/assets/img/cards402-demo-poster.jpg", "image/jpeg"),
         *((f"/assets/img/hero-{c}-{i}.jpg", "image/jpeg") for c in ("grok", "gemini") for i in range(1, 5)),
         ("/assets/videos/gemini-setup.mp4", "video/mp4"),
         ("/assets/videos/codex-setup.mp4", "video/mp4"),
@@ -152,6 +168,19 @@ def test_http_landing_y_12_rutas_docs(servidor_demo_sitio):
     assert len(raw_r) == 1024
     assert hdrs_r.get("accept-ranges") == "bytes"
     assert hdrs_r.get("content-range", "").startswith("bytes 0-1023/")
+
+    # #demo-mcp en local: el MP4 (~35 MiB) también responde Range 206.
+    # No se incluye en el loop anterior para no descargar el archivo completo;
+    # el recorte a 3 MB propio de Lambda se cubre en test_lambda_*.
+    st_rd, hdrs_rd, raw_rd = _req(
+        port, "GET", "/assets/videos/cards402-demo.mp4", headers={"Range": "bytes=0-1023"}
+    )
+    assert st_rd == 206
+    assert hdrs_rd.get("content-type") == "video/mp4"
+    assert hdrs_rd.get("cache-control") == "public, max-age=86400"
+    assert len(raw_rd) == 1024
+    assert hdrs_rd.get("accept-ranges") == "bytes"
+    assert hdrs_rd.get("content-range", "").startswith("bytes 0-1023/")
 
     # Fuera de la lista blanca no se sirve nada (ni traversal)
     st_404b, _, _ = _req(port, "GET", "/assets/videos/no-existe.mp4")
@@ -232,6 +261,15 @@ def test_lambda_publica_sirve_landing_y_docs_sin_sesiones_ddb(ctx, monkeypatch):
     assert "CARDS402" in r_root["body"] and "Regala en lote desde" in r_root["body"]
     assert 'id="configurar-mcp"' in r_root["body"]
     assert 'id="testimonio-monetta"' in r_root["body"] and "Miguel Fuentes" in r_root["body"]
+    # #demo-mcp entre #monetta-caso y #probar, con su video y poster
+    assert 'id="demo-mcp"' in r_root["body"]
+    assert (
+        r_root["body"].index('id="monetta-caso"')
+        < r_root["body"].index('id="demo-mcp"')
+        < r_root["body"].index('id="probar"')
+    )
+    assert "/assets/videos/cards402-demo.mp4" in r_root["body"]
+    assert "/assets/img/cards402-demo-poster.jpg" in r_root["body"]
     assert "tarjetitas" not in r_root["body"].lower()
 
     r_docs = h_app.handler(evento_http("GET", "/docs/arquitectura"))
@@ -283,6 +321,59 @@ def test_lambda_publica_sirve_landing_y_docs_sin_sesiones_ddb(ctx, monkeypatch):
     assert r_rango["headers"]["Content-Range"].startswith("bytes 0-1023/")
     assert r_rango["headers"]["Accept-Ranges"] == "bytes"
     assert len(base64.b64decode(r_rango["body"])) == 1024
+
+    # #demo-mcp: poster y MP4 nuevos en la lista blanca. El MP4 (~35 MiB)
+    # supera el tope de 3 MB de Lambda, así que _respuesta_activo_binario
+    # recorta cualquier bloque a MAX_BYTES_LAMBDA_ACTIVO (~4 MB en base64,
+    # bajo el límite de respuesta de 6 MB).
+    assert h_app.ACTIVOS_BINARIOS["img/cards402-demo-poster.jpg"] == "image/jpeg"
+    assert h_app.ACTIVOS_BINARIOS["videos/cards402-demo.mp4"] == "video/mp4"
+    assert h_app.MAX_BYTES_LAMBDA_ACTIVO == 3 * 1024 * 1024
+
+    r_poster_demo = h_app.handler(evento_http("GET", "/assets/img/cards402-demo-poster.jpg"))
+    assert r_poster_demo["statusCode"] == 200
+    assert r_poster_demo["headers"]["Content-Type"] == "image/jpeg"
+    assert r_poster_demo["headers"]["Cache-Control"] == "public, max-age=86400"
+    assert r_poster_demo.get("isBase64Encoded") is True
+    assert base64.b64decode(r_poster_demo["body"])[:3] == b"\xff\xd8\xff"
+
+    # Sin Range, un archivo mayor que el tope se sirve como 206 parcial recortado
+    r_demo_sin_rango = h_app.handler(evento_http("GET", "/assets/videos/cards402-demo.mp4"))
+    assert r_demo_sin_rango["statusCode"] == 206
+    assert r_demo_sin_rango["headers"]["Content-Type"] == "video/mp4"
+    assert r_demo_sin_rango["headers"]["Accept-Ranges"] == "bytes"
+    assert r_demo_sin_rango.get("isBase64Encoded") is True
+    assert r_demo_sin_rango["headers"]["Content-Range"].startswith(
+        f"bytes 0-{h_app.MAX_BYTES_LAMBDA_ACTIVO - 1}/"
+    )
+    assert len(base64.b64decode(r_demo_sin_rango["body"])) == h_app.MAX_BYTES_LAMBDA_ACTIVO
+
+    # Range sobredimensionado: también se recorta a 3 MB desde el inicio pedido
+    r_demo_rango_grande = h_app.handler(
+        evento_http(
+            "GET",
+            "/assets/videos/cards402-demo.mp4",
+            headers={"Range": "bytes=0-99999999"},
+        )
+    )
+    assert r_demo_rango_grande["statusCode"] == 206
+    assert r_demo_rango_grande["headers"]["Content-Range"].startswith(
+        f"bytes 0-{h_app.MAX_BYTES_LAMBDA_ACTIVO - 1}/"
+    )
+    assert len(base64.b64decode(r_demo_rango_grande["body"])) == h_app.MAX_BYTES_LAMBDA_ACTIVO
+
+    # Range pequeño en el MP4 nuevo: trozo exacto, sin recorte
+    r_demo_rango = h_app.handler(
+        evento_http(
+            "GET",
+            "/assets/videos/cards402-demo.mp4",
+            headers={"Range": "bytes=0-1023"},
+        )
+    )
+    assert r_demo_rango["statusCode"] == 206
+    assert r_demo_rango["headers"]["Content-Range"].startswith("bytes 0-1023/")
+    assert r_demo_rango["headers"]["Accept-Ranges"] == "bytes"
+    assert len(base64.b64decode(r_demo_rango["body"])) == 1024
 
     # Fuera de la lista blanca (y traversal) no se sirve nada
     r_404 = h_app.handler(evento_http("GET", "/assets/videos/no-existe.mp4"))
@@ -423,6 +514,14 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
                 assert "miguel-monetta.mp4" in (page.get_attribute("#owner-video-el", "src") or "")
                 assert "miguel-poster.jpg" in (page.get_attribute("#owner-video-el", "poster") or "")
 
+                # #demo-mcp: video a la izquierda, texto a la derecha y sin kicker
+                demo_sec = page.locator("#demo-mcp")
+                assert demo_sec.count() == 1
+                assert "Del diseño por voz al cobro CoDi" in (demo_sec.text_content() or "")
+                assert demo_sec.locator(".sec-kicker").count() == 0
+                assert "cards402-demo.mp4" in (page.get_attribute("#demo-mcp-video", "src") or "")
+                assert "cards402-demo-poster.jpg" in (page.get_attribute("#demo-mcp-video", "poster") or "")
+
                 # Abanico 3D click-to-front
                 page.click(".fan-card.left")
                 assert "is-front" in (page.get_attribute(".fan-card.left", "class") or "")
@@ -438,6 +537,8 @@ def test_playwright_landing_y_docs_escritorio_y_movil(servidor_demo_sitio):
                 overflow_m = page_m.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
                 assert not overflow_m, "Desbordamiento horizontal en / móvil"
                 assert page_m.locator("#monetta-caso").count() == 1
+                assert page_m.locator("#demo-mcp").count() == 1
+                assert "cards402-demo.mp4" in (page_m.get_attribute("#demo-mcp-video", "src") or "")
                 assert page_m.locator("#testimonio-monetta").count() == 1
                 assert "Miguel Fuentes" in (page_m.locator("#testimonio-monetta").text_content() or "")
                 svg_hidden = page_m.evaluate("() => getComputedStyle(document.querySelector('.comm-svg-wrap')).display === 'none'")
