@@ -5,6 +5,7 @@
 - **Descarga desde el hero:** el botón **Descargar bundle (.zip)** ahora está en el hero de la landing y descarga el código real desde GitHub (`CARDS402-main.zip`). Los botones de descarga de las secciones de instalación también apuntan al mismo .zip y las instrucciones usan `unzip CARDS402-main.zip && cd CARDS402-main`.
 - **Celular del hero solo con Grokbot y Gemini:** se quitó la opción de ChatGPT del mockup de celular del hero y la pestaña de Antigravity pasó a ser Gemini.
 - **Frames reales en lugar de placeholders:** el celular muestra 4 pasos con fotogramas reales de las grabaciones de configuración del conector MCP (`grok-setup.mp4` para Grokbot y `gemini-setup.mp4` para Gemini), en `backend/src/tarjetitas/panel/assets/img/hero-*.jpg`, servidos por la lista blanca de `handlers/app.py`.
+- **Vista demo en video en la landing:** nueva sección `#demo-mcp` entre `#monetta-caso` y `#probar`, con el video de 3:02 donde Alexis le habla a Tarjetín por teléfono (`backend/src/tarjetitas/panel/assets/videos/cards402-demo.mp4` y su póster en `img/cards402-demo-poster.jpg`), a la izquierda y el texto a la derecha. Como el MP4 pesa ~35 MiB, la Lambda lo sirve en bloques `Range` de 3 MB (`MAX_BYTES_LAMBDA_ACTIVO`, por el tope de 6 MB de respuesta de Lambda/API Gateway). No se retiró ningún video anterior: la pestaña de Grok Bot sigue mostrando `grok-setup.mp4`.
 
 **Premia y fideliza a tus clientes con tarjetas de regalo nativas de Shopify, cobradas con un solo push CoDi vía pey y entrega asistida por WhatsApp.**
 
@@ -17,6 +18,7 @@ Hecho para el **bounty de Shopify del Hackatón México 2026 (pey · AI Builders
 | --- | --- |
 | Video (< 3 min) | _[pendiente: liga de YouTube]_ |
 | Demo interactiva pública | https://q1l0zj2lpb.execute-api.us-east-2.amazonaws.com/demo · En local: `make demo` -> `http://127.0.0.1:8765/demo` |
+| Demo en video en la landing | https://cards402.xyz/#demo-mcp · Video de 3:02 «Del diseño por voz al cobro CoDi» en `panel/assets/videos/cards402-demo.mp4` |
 | API en producción | _[pendiente: salida `ApiUrl` de `cdk deploy -c entorno=produccion`]_ |
 | Stack | AWS CDK · API Gateway (HTTP API) · 4 Lambdas en Python 3.12 · DynamoDB · Secrets Manager (`us-east-2`) |
 | Cobros | CoDi push vía pey (`POST /codi/pn`), conciliación `GET /transaction/{id}`, webhooks Standard Webhooks |
