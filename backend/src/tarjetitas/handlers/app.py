@@ -77,6 +77,7 @@ def _leer_asset(nombre: str) -> tuple[str, str] | None:
 ACTIVOS_BINARIOS = {
     "img/shopify-logo.png": "image/png",
     "img/miguel-poster.jpg": "image/jpeg",
+    "img/cards402-demo-poster.jpg": "image/jpeg",
     "img/hero-grok-1.jpg": "image/jpeg",
     "img/hero-grok-2.jpg": "image/jpeg",
     "img/hero-grok-3.jpg": "image/jpeg",
@@ -89,6 +90,7 @@ ACTIVOS_BINARIOS = {
     "videos/codex-setup.mp4": "video/mp4",
     "videos/grok-setup.mp4": "video/mp4",
     "videos/miguel-monetta.mp4": "video/mp4",
+    "videos/cards402-demo.mp4": "video/mp4",
 }
 
 
@@ -127,8 +129,11 @@ def _parsear_rango(valor: str | None, total: int) -> tuple[int, int] | None:
     return inicio, fin
 
 
+MAX_BYTES_LAMBDA_ACTIVO = 3 * 1024 * 1024  # 3 MB raw (~4 MB base64, bajo el límite de 6 MB de Lambda)
+
+
 def _bytes_activo_binario(
-    nombre: str, range_header: str | None = None
+    nombre: str, range_header: str | None = None, max_bytes: int | None = None
 ) -> tuple[int, dict[str, str], bytes] | None:
     """Sirve un binario de la lista blanca con soporte de `Range` (206 para Safari/iOS).
 
@@ -159,8 +164,18 @@ def _bytes_activo_binario(
             "Content-Length": "0",
         }, b""
     if rango is None:
+        if max_bytes is not None and total > max_bytes:
+            fin = max_bytes - 1
+            trozo = datos[: max_bytes]
+            return 206, {
+                **headers,
+                "Content-Range": f"bytes 0-{fin}/{total}",
+                "Content-Length": str(len(trozo)),
+            }, trozo
         return 200, {**headers, "Content-Length": str(total)}, datos
     inicio, fin = rango
+    if max_bytes is not None and (fin - inicio + 1) > max_bytes:
+        fin = inicio + max_bytes - 1
     trozo = datos[inicio : fin + 1]
     return 206, {
         **headers,
@@ -170,7 +185,11 @@ def _bytes_activo_binario(
 
 
 def _respuesta_activo_binario(evento: dict, nombre: str) -> dict | None:
-    servido = _bytes_activo_binario(nombre, encabezados(evento).get("range"))
+    servido = _bytes_activo_binario(
+        nombre,
+        encabezados(evento).get("range"),
+        max_bytes=MAX_BYTES_LAMBDA_ACTIVO,
+    )
     if servido is None:
         return None
     status, headers, datos = servido

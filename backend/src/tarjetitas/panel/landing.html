@@ -1759,10 +1759,61 @@
       .monetta-logo-img { height: 36px; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .monetta-shot-stage {
+      .monetta-shot-stage,
+      .demo-mcp-stage {
         transform: none !important;
         opacity: 1 !important;
         transition: none !important;
+      }
+    }
+
+    /* === VISTA 2B: DEMO EN VIVO (VIDEO IZQUIERDA | TEXTO DERECHA) === */
+    .demo-mcp-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.56fr) minmax(280px, 0.44fr);
+      gap: clamp(28px, 3.6vw, 56px);
+      align-items: center;
+    }
+    .demo-mcp-stage {
+      display: flex;
+      justify-content: flex-start;
+      align-items: center;
+      opacity: 0;
+      transform: translate3d(-120px, 0, 0);
+      transition:
+        transform 1.15s cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: transform, opacity;
+    }
+    .demo-mcp-stage.is-inview {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+    .demo-mcp-frame {
+      width: 100%;
+      border-radius: 20px;
+      background: #0f0f10;
+      border: 1px solid rgba(9, 9, 11, 0.16);
+      box-shadow:
+        0 30px 76px rgba(9, 9, 11, 0.15),
+        0 4px 14px rgba(9, 9, 11, 0.06);
+      overflow: hidden;
+      line-height: 0;
+    }
+    .demo-mcp-video {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #0f0f10;
+      object-fit: cover;
+    }
+    @media (max-width: 1040px) {
+      .demo-mcp-grid {
+        grid-template-columns: 1fr;
+        gap: 32px;
+      }
+      .demo-mcp-stage {
+        align-items: flex-start;
       }
     }
   
@@ -3211,6 +3262,48 @@
       </div>
     </section>
 
+    <section id="demo-mcp" class="block monetta-section demo-mcp-section">
+      <div class="monetta-wrap">
+        <div class="demo-mcp-grid">
+          <div id="demo-mcp-stage" class="demo-mcp-stage">
+            <div class="demo-mcp-frame">
+              <video
+                id="demo-mcp-video"
+                class="demo-mcp-video"
+                src="/assets/videos/cards402-demo.mp4"
+                poster="/assets/img/cards402-demo-poster.jpg"
+                controls
+                playsinline
+                preload="metadata"
+                aria-label="Demo en vivo de CARDS402: diseño por voz con MCP y cobro CoDi vía pey"
+              ></video>
+            </div>
+          </div>
+
+          <div class="monetta-copy demo-mcp-copy">
+            <h2 class="monetta-title">Del diseño por voz al cobro CoDi en una sola sesión.</h2>
+            <p class="monetta-lead">
+              Mira a <strong>Tarjetín</strong> y <strong>Gemini</strong> conectados al servidor MCP de <strong>CARDS402</strong>: diseñan la tarjeta, validan contraste directo en <strong>Shopify Admin</strong>, respetan topes de seguridad y generan el cobro <strong>CoDi</strong> vía <strong>pey</strong> sin doble cargo.
+            </p>
+            <div class="monetta-points">
+              <div class="monetta-pt">
+                <strong>Voz + MCP</strong>
+                <span>Diseño y contraste listos en Shopify</span>
+              </div>
+              <div class="monetta-pt">
+                <strong>CoDi QR / Push</strong>
+                <span>0% comisión con topes reales</span>
+              </div>
+              <div class="monetta-pt">
+                <strong>Sin doble cobro</strong>
+                <span>Recuperación segura ante errores</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="probar" class="block try-section">
       <div class="wrap">
         <div class="sec-head">
@@ -4548,21 +4641,24 @@ make demo
 
   <script>
     (function () {
-      const stage = document.getElementById('monetta-shot-stage');
-      if (!stage) return;
+      const stages = [
+        document.getElementById('monetta-shot-stage'),
+        document.getElementById('demo-mcp-stage'),
+      ].filter(Boolean);
+      if (!stages.length) return;
       if ('IntersectionObserver' in window) {
         const monettaScrollObs = new IntersectionObserver((entries) => {
           entries.forEach((entry) => {
             if (entry.isIntersecting) {
-              stage.classList.add('is-inview');
+              entry.target.classList.add('is-inview');
             } else if (entry.boundingClientRect.top > window.innerHeight * 0.9) {
-              stage.classList.remove('is-inview');
+              entry.target.classList.remove('is-inview');
             }
           });
         }, { threshold: 0.18 });
-        monettaScrollObs.observe(stage);
+        stages.forEach((el) => monettaScrollObs.observe(el));
       } else {
-        stage.classList.add('is-inview');
+        stages.forEach((el) => el.classList.add('is-inview'));
       }
     })();
   </script>
