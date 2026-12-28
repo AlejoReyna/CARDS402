@@ -28,7 +28,7 @@ jobs:
       - name: Node (CDK synth en make test)
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Shopify CLI (diagnóstico local de monetta-plan)
         run: npm install --global @shopify/cli@5.2.4
