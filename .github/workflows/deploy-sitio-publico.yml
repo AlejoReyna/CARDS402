@@ -86,7 +86,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || steps.cambios.outputs.sitio == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Credenciales AWS
         if: github.event_name == 'workflow_dispatch' || steps.cambios.outputs.sitio == 'true'
